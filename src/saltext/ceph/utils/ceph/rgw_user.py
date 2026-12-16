@@ -1,7 +1,5 @@
 """Public Ceph Dashboard RGW user controller operations."""
 
-from collections.abc import Mapping
-
 from saltext.ceph.utils.ceph import rgw_common as common
 from saltext.ceph.utils.ceph.errors import ConfigurationError
 from saltext.ceph.utils.ceph.errors import ProtocolError
@@ -41,12 +39,11 @@ def _creatable_uid(value):
 
 
 def _list_result(response, detailed, include_secrets):
-    if not isinstance(response.data, list):
-        raise ProtocolError("RGW user list returned an unexpected response shape.")
-    expected = Mapping if detailed else str
-    if not all(isinstance(item, expected) for item in response.data):
-        raise ProtocolError("RGW user list returned an unexpected response shape.")
-    return common.safe_response(response, "RGW user list", include_secrets=include_secrets)
+    if not detailed:
+        return common.identifier_response(response, "RGW user list")
+    return common.safe_response(
+        response, "RGW user list", shape="mapping_list", include_secrets=include_secrets
+    )
 
 
 def list_users(client, daemon_name=None, detailed=False, include_secrets=False):
@@ -59,7 +56,23 @@ def list_users(client, daemon_name=None, detailed=False, include_secrets=False):
         api_version=API_VERSION,
         params=common.params(daemon_name=_daemon(daemon_name), detailed=True if detailed else None),
     )
-    return _list_result(response, detailed, include_secrets)
+    result = _list_result(response, detailed, include_secrets)
+    if detailed:
+        # Umbrella can stop after the first Admin Ops page in detailed mode.
+        # Compare with the lightweight ID path which follows RGW markers.
+        expected = list_users(client, daemon_name=daemon_name).data
+        actual = [row.get("full_user_id") or row.get("uid") for row in result.data]
+        if (
+            len(actual) != len(expected)
+            or not all(isinstance(uid, str) and uid for uid in actual)
+            or len(set(actual)) != len(actual)
+            or set(actual) != set(expected)
+        ):
+            raise ProtocolError(
+                "RGW detailed user inventory is incomplete or changed. "
+                "List IDs and use get_user for selected users."
+            )
+    return result
 
 
 def get_user(client, uid, daemon_name=None, stats=True, include_secrets=False):

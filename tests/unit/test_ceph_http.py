@@ -1,6 +1,7 @@
 """Exercise real HTTP serialization against a loopback Dashboard stub."""
 
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -13,7 +14,7 @@ from saltext.ceph.utils.ceph.errors import ProtocolError
 
 
 @pytest.fixture
-def dashboard():
+def dashboard(monkeypatch):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -51,8 +52,11 @@ def dashboard():
             self.end_headers()
             self.wfile.write(b'{"health": {"status": "HEALTH_OK"}}')
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    # HTTPServer.server_bind normally performs a reverse lookup of the loopback IP.
+    with monkeypatch.context() as patch:
+        patch.setattr(socket, "getfqdn", lambda _host: "localhost")
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     worker.start()
     try:
         yield f"http://127.0.0.1:{server.server_port}/prefix", calls

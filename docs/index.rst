@@ -15,6 +15,7 @@ orchestrator while Salt calculates and verifies desired state.
 
   topics/installation
   topics/api-client
+  topics/scaling
   topics/support
   topics/controller-coverage
   topics/permissions

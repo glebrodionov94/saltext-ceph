@@ -48,18 +48,36 @@ def test_list_users_reef_default_omits_current_detailed_query(client):
 
 
 def test_detailed_user_list_is_current_only_and_redacts_keys(client):
-    client.request.return_value = APIResponse(
-        200,
-        [{"uid": "alice", "keys": [{"access_key": "AK", "secret_key": "SK"}]}],
-    )
+    payload = [{"uid": "alice", "keys": [{"access_key": "AK", "secret_key": "SK"}]}]
+    client.request.side_effect = [APIResponse(200, payload), APIResponse(200, ["alice"])]
     result = rgw_user.list_users(client, detailed=True)
     assert result.data[0]["keys"][0] == {
         "access_key": "***********",
         "secret_key": "***********",
     }
-    client.request.assert_called_once_with(
-        "GET", "/api/rgw/user", api_version="1.0", params={"detailed": True}
-    )
+    assert client.request.call_count == 2
+    assert client.request.call_args_list[0].kwargs["params"] == {"detailed": True}
+    assert client.request.call_args_list[1].kwargs["params"] == {}
+
+
+def test_detailed_user_list_detects_partial_inventory(client):
+    client.request.side_effect = [
+        APIResponse(200, [{"uid": "alice"}]),
+        APIResponse(200, ["alice", "bob"]),
+    ]
+    with pytest.raises(ProtocolError, match="incomplete"):
+        rgw_user.list_users(client, daemon_name="rgw.a", detailed=True)
+    for call in client.request.call_args_list:
+        assert call.kwargs["params"]["daemon_name"] == "rgw.a"
+
+
+def test_large_id_list_uses_one_request_without_detail_fanout(client):
+    users = [f"uid-{i}" for i in range(100_000)]
+    client.request.return_value = APIResponse(200, users)
+    result = rgw_user.list_users(client)
+    assert result.data == users
+    assert result.data is not users
+    client.request.assert_called_once()
 
 
 @pytest.mark.parametrize(

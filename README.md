@@ -82,6 +82,22 @@ salt -L ceph-control state.apply ceph.cluster
 Removing a declaration leaves the resource intact. Use the corresponding
 absent state and its required confirmation for intentional deletion.
 
+## Large clusters
+
+Use bounded pages for inventory. An unqualified list can still request the
+entire collection. Keep facts, service instances and RGW statistics off
+unless required.
+
+```console
+salt-call --local ceph_host.list offset=0 limit=50 include_service_instances=false
+salt-call --local ceph_osd.list offset=0 limit=50
+salt-call --local ceph_service.list offset=0 limit=50
+salt-call --local ceph_rgw_bucket.list_buckets uid=alice stats=false
+salt-call --local ceph_rgw_user.get_user alice stats=false
+```
+
+See the [scaling guide][scaling] for state lookup costs and Dashboard limits.
+
 ## Install and develop
 
 Install the package in the Python environment that runs Salt:
@@ -141,5 +157,6 @@ structural reference. The project is licensed under Apache-2.0; see
 [notice]: https://github.com/glebrodionov94/saltext-ceph/blob/main/NOTICE
 [permissions]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/permissions.md
 [releasing]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/releasing.md
+[scaling]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/scaling.md
 [security]: https://github.com/glebrodionov94/saltext-ceph/security/policy
 [support]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/support.md

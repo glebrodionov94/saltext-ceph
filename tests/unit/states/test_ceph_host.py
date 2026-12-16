@@ -439,3 +439,35 @@ def test_absent_is_idempotent(monkeypatch):
     )
     assert state.absent("node1")["result"] is True
     delete.assert_not_called()
+
+
+def test_host_search_follows_substring_pages(monkeypatch):
+    earlier = [{"hostname": f"a{i:02d}-node1"} for i in range(50)]
+    listing = Mock(side_effect=[envelope(earlier), envelope([host()])])
+    monkeypatch.setattr(state, "__salt__", {"ceph_host.list": listing})
+    assert state.present("node1")["result"] is True
+    assert [call.kwargs["offset"] for call in listing.call_args_list] == [0, 50]
+    for call in listing.call_args_list:
+        assert call.kwargs["search"] == "node1"
+        assert call.kwargs["limit"] == 50
+        assert not call.kwargs["include_service_instances"]
+
+
+def test_repeated_host_page_stops_without_creating(monkeypatch):
+    earlier = [{"hostname": f"a{i:02d}-node1"} for i in range(50)]
+    listing = Mock(return_value=envelope(earlier))
+    create = Mock()
+    monkeypatch.setattr(state, "__salt__", {"ceph_host.list": listing, "ceph_host.create": create})
+    assert state.present("node1")["result"] is False
+    assert listing.call_count == 2
+    create.assert_not_called()
+
+
+def test_short_incomplete_host_page_cannot_create(monkeypatch):
+    response = envelope([{"hostname": "a-node1"}])
+    response["headers"] = {"x-total-count": "5"}
+    listing = Mock(return_value=response)
+    create = Mock()
+    monkeypatch.setattr(state, "__salt__", {"ceph_host.list": listing, "ceph_host.create": create})
+    assert state.present("node1")["result"] is False
+    create.assert_not_called()

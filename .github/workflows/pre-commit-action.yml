@@ -43,7 +43,10 @@ jobs:
 
       - name: Check Changed Files On PR
         shell: bash
-        if: github.event_name == 'pull_request' && fromJSON(inputs.changed-files)['repo'] == 'true'
+        if: >-
+          github.event_name == 'pull_request' &&
+          fromJSON(inputs.changed-files)['pre-commit'] != 'true' &&
+          fromJSON(inputs.changed-files)['repo'] == 'true'
         env:
           CHANGED_FILES_JSON: ${{ fromJSON(inputs.changed-files)['repo_files'] }}
         run: |

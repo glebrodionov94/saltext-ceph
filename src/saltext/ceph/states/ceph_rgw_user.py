@@ -66,8 +66,7 @@ def _response_uid(value):
     return _canonical_uid(uid)
 
 
-def _user(uid, daemon_name, profile):
-    uid = _canonical_uid(uid)
+def _confirm_missing(uid, daemon_name, profile):
     values = reconcile.data(
         __salt__["ceph_rgw_user.list_users"](
             daemon_name=daemon_name,
@@ -80,22 +79,29 @@ def _user(uid, daemon_name, profile):
     )
     if not all(isinstance(item, str) for item in values):
         raise ProtocolError("RGW user list returned an unexpected response shape.")
-    matches = [value for value in values if _canonical_uid(value) == uid]
-    if len(matches) > 1:
-        raise ProtocolError(f"RGW user list returned duplicate user {uid}.")
-    if not matches:
+    if any(_canonical_uid(value) == uid for value in values):
+        raise ProtocolError("RGW user is listed but its detail endpoint returned 404.")
+
+
+def _user(uid, daemon_name, profile):
+    uid = _canonical_uid(uid)
+    try:
+        value = reconcile.data(
+            __salt__["ceph_rgw_user.get_user"](
+                uid,
+                daemon_name=daemon_name,
+                stats=False,
+                include_secrets=False,
+                profile=profile,
+            ),
+            "RGW user read",
+            expected=Mapping,
+        )
+    except (CephError, CommandExecutionError) as exc:
+        if not reconcile.is_not_found(exc):
+            raise
+        _confirm_missing(uid, daemon_name, profile)
         return None
-    value = reconcile.data(
-        __salt__["ceph_rgw_user.get_user"](
-            uid,
-            daemon_name=daemon_name,
-            stats=False,
-            include_secrets=False,
-            profile=profile,
-        ),
-        "RGW user read",
-        expected=Mapping,
-    )
     if _response_uid(value) != uid:
         raise ProtocolError("RGW user read returned a different user.")
     return dict(value)

@@ -47,7 +47,7 @@ def _wait(response, profile, timeout, interval):
     )
 
 
-def _bucket(name, daemon_name, profile):
+def _confirm_missing(name, daemon_name, profile):
     values = reconcile.data(
         __salt__["ceph_rgw_bucket.list_buckets"](
             stats=False, daemon_name=daemon_name, profile=profile
@@ -57,15 +57,22 @@ def _bucket(name, daemon_name, profile):
     )
     if not all(isinstance(item, str) for item in values):
         raise ProtocolError("RGW bucket list returned an unexpected response shape.")
-    if values.count(name) > 1:
-        raise ProtocolError(f"RGW bucket list returned duplicate bucket {name}.")
-    if name not in values:
+    if name in values:
+        raise ProtocolError("RGW bucket is listed but its detail endpoint returned 404.")
+
+
+def _bucket(name, daemon_name, profile):
+    try:
+        value = reconcile.data(
+            __salt__["ceph_rgw_bucket.get_bucket"](name, daemon_name=daemon_name, profile=profile),
+            "RGW bucket read",
+            expected=Mapping,
+        )
+    except (CephError, CommandExecutionError) as exc:
+        if not reconcile.is_not_found(exc):
+            raise
+        _confirm_missing(name, daemon_name, profile)
         return None
-    value = reconcile.data(
-        __salt__["ceph_rgw_bucket.get_bucket"](name, daemon_name=daemon_name, profile=profile),
-        "RGW bucket read",
-        expected=Mapping,
-    )
     identity = value.get("bid")
     if identity is None:
         tenant = value.get("tenant")

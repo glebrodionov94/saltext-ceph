@@ -8,6 +8,10 @@ This project uses [Semantic Versioning](https://semver.org/) - MAJOR.MINOR.PATCH
 
 ### Changed
 
+- Filter host and OSD lookups, read known RGW resources directly, and reject
+  truncated detailed user inventories. Avoid deep copies of plain ID lists.
+- Run the platform matrix alongside static checks. Avoid automatic master
+  ID discovery in loader tests and record the slowest pytest operations.
 - Target Ceph 21 (Umbrella). Check the active manager version with
   `ceph_summary.compatibility` from Salt or salt-ssh.
 - Set `expected_major: 21` to refuse resource writes on other manager versions.

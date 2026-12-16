@@ -14,10 +14,13 @@ subuser, quota, and rate-limit resources. Every operation uses API version
 | subusers | `/api/rgw/user/{uid}/subuser[/{subuser}]` | Reef and current |
 | rate limits | `/api/rgw/user[/{uid}]/ratelimit` | current only |
 
-The controller internally follows RGW's user-list markers until it has the
-complete list. It does not expose pagination controls. Current Ceph adds
-`detailed=true`; the default omits that query and remains compatible with
-Reef. Current Ceph also adds `account_id`, `account_root_user`, and structured
+For ID-only listings Dashboard follows RGW markers internally. It does not expose
+pagination controls. The Umbrella detailed path can return only the first page
+of users. With `detailed=true` the extension compares identities against a
+second, ID-only listing and reports a protocol error on partial or inconsistent
+results. Avoid detailed inventory on large installations. Use `get_user` with
+`stats=false` for selected IDs. The default listing omits the detailed query
+and remains compatible with Reef. Current Ceph also adds `account_id`, `account_root_user`, and structured
 `account_policies` to create/update. These values are sent only when requested.
 
 Tenant-qualified users are identified as `tenant$user` (the state also accepts

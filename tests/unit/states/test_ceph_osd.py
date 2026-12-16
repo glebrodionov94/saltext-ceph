@@ -643,3 +643,22 @@ def test_absent_is_idempotent(monkeypatch):
     )
     assert state.absent(1)["result"] is True
     remove.assert_not_called()
+
+
+@pytest.mark.parametrize("target", [0, 1, 21, 9999])
+def test_device_class_only_needs_one_matching_row(monkeypatch, target):
+    listing = Mock(return_value=envelope([{"id": target, "device_class": "ssd"}]))
+    monkeypatch.setattr(state, "__salt__", {"ceph_osd.list": listing})
+    assert state.device_class_managed(target, "ssd")["result"] is True
+    listing.assert_called_once_with(search=str(target), sort="+id", limit=1, profile="default")
+
+
+@pytest.mark.parametrize("other", [11, True, "1", None])
+def test_osd_substring_or_invalid_id_cannot_be_modified(monkeypatch, other):
+    listing = Mock(return_value=envelope([{"id": other, "device_class": "hdd"}]))
+    change = Mock()
+    monkeypatch.setattr(
+        state, "__salt__", {"ceph_osd.list": listing, "ceph_osd.set_device_class": change}
+    )
+    assert state.device_class_managed(1, "ssd")["result"] is False
+    change.assert_not_called()
