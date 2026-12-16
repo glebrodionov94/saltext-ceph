@@ -220,7 +220,7 @@ jobs:
 
   macOS:
     name: macOS / Python ${{ matrix.python-version }} / Salt ${{ matrix.salt-version }}
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 40
     permissions:
       contents: read
