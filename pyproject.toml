@@ -9,11 +9,11 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools_scm]
 write_to = "src/saltext/ceph/version.py"
 write_to_template = "__version__ = \"{version}\"\n"
-fallback_version = "0.1.0.dev0"
+fallback_version = "1.0.0.dev0"
 
 [project]
 name = "saltext.ceph"
-description = "Salt Extension for interacting with Ceph through the Dashboard REST API"
+description = "Salt Extension for interacting with Ceph 21 through the Dashboard REST API"
 authors = [
     {name = "glebrodionov94", email = "glebrodionov94@users.noreply.github.com"},
 ]
@@ -40,7 +40,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Intended Audience :: System Administrators",
     "Operating System :: OS Independent",

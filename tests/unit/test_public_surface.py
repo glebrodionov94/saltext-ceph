@@ -22,7 +22,7 @@ FORBIDDEN_INLINE_SECRET_ARGUMENTS = {
 # These DELETE requests reset configuration to an inherited/default value. The
 # transport's generic request method is also an intentional low-level primitive.
 UNCONFIRMED_DELETE_EXCEPTIONS = {
-    ("client.py", "request"),
+    ("client.py", "_validate_request"),
     ("cluster_configuration.py", "remove"),
     ("settings.py", "delete"),
 }
@@ -138,14 +138,11 @@ def test_salt_loader_discovers_all_runners(master_opts):
     runners = salt.loader.runner(
         master_opts,
         context={},
-        whitelist=["ceph", "ceph_gitops"],
+        whitelist=["ceph"],
     )
     assert {
         "ceph.clear_cache",
         "ceph.ping",
         "ceph.tasks",
         "ceph.wait_task",
-        "ceph_gitops.apply",
-        "ceph_gitops.plan",
-        "ceph_gitops.running",
     }.issubset(runners)

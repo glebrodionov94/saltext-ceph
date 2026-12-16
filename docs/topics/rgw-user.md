@@ -47,7 +47,7 @@ files outside Git and restrict their filesystem permissions.
 User reads and mutations redact `access_key`, `secret_key`, Swift keys, and
 nested credential-like fields by default. Set `include_secrets=true` only for
 the one call that must retrieve a generated credential. Salt returners and job
-caches may retain the visible result, so ordinary GitOps runs should keep the
+caches may retain the visible result, so ordinary Salt runs should keep the
 default.
 
 Every removal requires `confirm=true`: user, capability, key, and subuser.

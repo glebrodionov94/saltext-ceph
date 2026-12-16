@@ -1,13 +1,15 @@
-# Salt Extension for Ceph
+# Salt Extension for Ceph 21 (Umbrella)
 
-`saltext.ceph` manages Ceph through the versioned Dashboard REST API. Cephadm
-continues to place and reconcile daemons; Salt describes cluster resources,
-calculates drift, invokes cephadm through Dashboard, and verifies the result.
-This makes the extension suitable for reviewed GitOps and Infrastructure as Code
-workflows without installing a Salt minion on every storage host.
+`saltext.ceph` connects Salt to the public Ceph Dashboard REST API.
+Use a minion, masterless Salt or salt-ssh to inspect resources and apply
+SLS states. Cephadm handles daemon placement. No Ceph CLI is required.
 
-**Status: alpha.** The package is available from PyPI. Its API surface and state
-contracts can still change between early releases.
+## Upgrade to 1.0.0
+
+Replace the former plan, apply and running runner calls with Salt's
+`state.apply test=True`, `state.apply` and `saltutil.running` on your control
+minion. Configure the cluster FSID on the profile. Schedule only one state
+run per cluster at a time. Restart long-running Salt processes after upgrading.
 
 ## What is included
 
@@ -19,8 +21,7 @@ contracts can still change between early releases.
 - Declarative states for resources whose current value can be read and compared
   reliably. States support Salt test mode, asynchronous Dashboard tasks, a
   post-write read, and explicit confirmation for destructive changes.
-- Exact-target GitOps runners with expected-FSID checks and overlapping-job
-  protection.
+- An optional master runner for connectivity and task inspection.
 - Read-only health, task, and certificate beacons with bounded, redacted events.
 - A shared synchronous HTTP client with TLS verification, strict profiles,
   request validation, safe errors, token refresh, and wrong-cluster protection.
@@ -48,6 +49,7 @@ ceph:
       username: salt-automation
       password_file: /run/secrets/ceph-dashboard-password
       verify: /etc/salt/pki/ceph-dashboard-ca.pem
+      expected_major: 21
       expected_fsid: 11111111-1111-1111-1111-111111111111
 ```
 
@@ -68,25 +70,24 @@ archive-pool:
         - rbd
 ```
 
-Plan and apply the same tree through the designated control minion:
+Save the example as `/srv/salt/ceph/cluster.sls`. Check the active manager
+version, preview changes and apply on the same minion.
 
 ```console
-salt-run ceph_gitops.plan ceph-control \
-  11111111-1111-1111-1111-111111111111 mods='[ceph.cluster]'
-salt-run ceph_gitops.apply ceph-control \
-  11111111-1111-1111-1111-111111111111 mods='[ceph.cluster]'
+salt -L ceph-control ceph_summary.compatibility
+salt -L ceph-control state.apply ceph.cluster test=True
+salt -L ceph-control state.apply ceph.cluster
 ```
 
-The [GitOps guide][gitops] covers repository layout, dependencies,
-drift checks, explicit deletion, and CI gates. Removing an SLS declaration alone
-does not remove the corresponding Ceph resource.
+Removing a declaration leaves the resource intact. Use the corresponding
+absent state and its required confirmation for intentional deletion.
 
 ## Install and develop
 
 Install the package in the Python environment that runs Salt:
 
 ```console
-salt-pip install saltext.ceph
+salt-pip install saltext.ceph==1.0.0
 ```
 
 For development, install a checkout with its test dependencies:
@@ -117,7 +118,7 @@ src/saltext/ceph/
   states/           Declarative state modules
   utils/ceph/       HTTP client and typed controller adapters
   wrapper/          Controller-side salt-ssh functions
-  runners/          Master-side operational and GitOps runners
+  runners/          Master-side connectivity and task runner
   beacons/          Read-only transition detectors
 tests/               Unit and opt-in live integration tests
 docs/                Sphinx guides and generated API reference
@@ -134,7 +135,6 @@ structural reference. The project is licensed under Apache-2.0; see
 [api-client]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/api-client.md
 [controllers]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/controller-coverage.md
 [development]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/development.md
-[gitops]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/gitops.md
 [installation]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/installation.md
 [license]: https://github.com/glebrodionov94/saltext-ceph/blob/main/LICENSE
 [live-testing]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/live-testing.md

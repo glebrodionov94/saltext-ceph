@@ -13,6 +13,11 @@ the API-visible cluster state.
 
 ## Compatibility policy
 
+Version 1.0 targets Ceph 21 (Umbrella). Use `ceph_summary.compatibility` to
+inspect the active manager. This checks only the manager version. It cannot
+certify individual endpoints, daemon versions or Dashboard permissions.
+Earlier Reef comparisons below are historical reference points.
+
 Ceph Dashboard describes its REST API as still evolving. Every adapter therefore
 declares the exact API media version used by its controller instead of assuming
 one global version. The implementation is source-checked against Ceph Reef
@@ -93,7 +98,7 @@ Salt to repeat an operation during later highstates.
 
 Each resource guide records narrower release boundaries and known API limits.
 Run the opt-in live smoke tests against every target Ceph release before enabling
-mutating GitOps pipelines.
+writes.
 
 The [controller coverage inventory](controller-coverage.md) maps every reviewed
 public source controller to its execution module and records the excluded files.

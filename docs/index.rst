@@ -5,7 +5,7 @@ Salt Extension for interacting with Ceph through the Dashboard REST API
 
 This project provides typed execution modules and salt-ssh wrappers for the
 public Ceph Dashboard API, declarative state modules for readable resources,
-GitOps runners, and read-only event beacons. Cephadm remains the cluster
+an optional task runner, and read-only event beacons. Cephadm remains the cluster
 orchestrator while Salt calculates and verifies desired state.
 
 .. toctree::
@@ -18,7 +18,6 @@ orchestrator while Salt calculates and verifies desired state.
   topics/support
   topics/controller-coverage
   topics/permissions
-  topics/gitops
   topics/ceph-users
   topics/cephfs
   topics/rbd

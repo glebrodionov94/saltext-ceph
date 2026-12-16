@@ -10,4 +10,3 @@ ______________
     :toctree:
 
     ceph
-    ceph_gitops

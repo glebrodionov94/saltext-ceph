@@ -42,14 +42,14 @@ administration host. For a state tree that manages cephadm hosts/services and
 pools, a narrow role can be created as follows:
 
 ```console
-ceph dashboard ac-role-create salt-gitops
+ceph dashboard ac-role-create salt-ceph
 ceph dashboard ac-role-add-scope-perms \
-  salt-gitops hosts read create update delete
+  salt-ceph hosts read create update delete
 ceph dashboard ac-role-add-scope-perms \
-  salt-gitops pool read create update delete
+  salt-ceph pool read create update delete
 ceph dashboard ac-user-create salt-automation \
   -i /run/secrets/salt-dashboard-password
-ceph dashboard ac-user-set-roles salt-automation salt-gitops
+ceph dashboard ac-user-set-roles salt-automation salt-ceph
 ```
 
 Extend the role one scope at a time as the reviewed state tree grows. Imperative

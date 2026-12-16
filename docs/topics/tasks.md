@@ -22,8 +22,8 @@ exact boolean `include_secrets=true` only for an attended diagnostic call; its
 response must be handled as sensitive data and kept out of automation logs.
 
 Dashboard tasks do not have a stable public task identifier. Avoid submitting
-two concurrent mutations with the same task name and metadata. The GitOps runner
-serializes reconciliation for this reason, and states always perform a final
+two concurrent mutations with the same task name and metadata. Serialize state
+runs for each cluster. States perform a final
 resource read after task completion.
 
 The implementation follows the identical [current](https://github.com/ceph/ceph/blob/main/src/pybind/mgr/dashboard/controllers/task.py)

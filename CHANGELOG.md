@@ -4,6 +4,22 @@ This project uses [Semantic Versioning](https://semver.org/) - MAJOR.MINOR.PATCH
 
 # Changelog
 
+## 1.0.0 (2026-12-17)
+
+### Changed
+
+- Target Ceph 21 (Umbrella). Check the active manager version with
+  `ceph_summary.compatibility` from Salt or salt-ssh.
+- Set `expected_major: 21` to refuse resource writes on other manager versions.
+  Recheck the major and configured FSID on every write with this option.
+- Separate request validation, session renewal and write checks. Mutations
+  are never replayed after an authentication error.
+
+### Removed
+
+- The plan/apply runner has been retired. Use native Salt state calls and
+  configure the expected FSID in the connection profile.
+
 ## 0.1.0 (2026-09-07)
 
 
@@ -153,7 +169,7 @@ This project uses [Semantic Versioning](https://semver.org/) - MAJOR.MINOR.PATCH
 - Added current-Ceph SMB cluster, share, join-auth, users/groups, and share QoS operations with file-based secrets and redacted returns.
 - Added declarative NFS export reconciliation keyed by cluster and pseudo path.
 - Added declarative current-Ceph SMB cluster, share, and share-QoS states.
-- Added direct Ceph task inspection and exact-target, FSID-verified GitOps plan/apply runners.
+- Added direct Ceph task inspection.
 - Added full-configuration iSCSI target states with guarded replacement, guarded deletion, task waits, and redacted changes.
 - Added read-only modules for Dashboard logs, monitor quorum, aggregate summary, and daemon performance counters.
 - An explicitly gated live-cluster suite now validates typed API adapters, real
@@ -175,6 +191,5 @@ This project uses [Semantic Versioning](https://semver.org/) - MAJOR.MINOR.PATCH
   GitHub, and AWS tokens and private-key headers without printing matched values.
   Route vulnerability reports to this repository's private GitHub Security
   Advisories instead of the upstream Salt security address.
-- Prevent the GitOps runner from returning state-job arguments, reject malformed
-  beacon API envelopes, and bound beacon configuration and task fingerprint work.
+- Reject malformed beacon API envelopes, and bound beacon configuration and task fingerprint work.
 - Reject a percent-encoded `/api` suffix in Dashboard root URLs before attaching credentials.
