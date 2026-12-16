@@ -62,10 +62,10 @@ jobs:
         env:
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
           SALT_REQUIREMENT: salt==${{ matrix.salt-version }}
-          SKIP_REQUIREMENTS_INSTALL: true
+          SKIP_REQUIREMENTS_INSTALL: "1"
           PYTHONUNBUFFERED: "1"
         run: |
-          nox --force-color -e tests-3 -- -q --durations=15 --instafail tests/
+          nox --force-color -e tests-3 -- -v --durations=15 -o faulthandler_timeout=60 --instafail tests/
 
       - name: Create CodeCov Flags
         if: always()
@@ -176,10 +176,10 @@ jobs:
         env:
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
           SALT_REQUIREMENT: salt==${{ matrix.salt-version }}
-          SKIP_REQUIREMENTS_INSTALL: true
+          SKIP_REQUIREMENTS_INSTALL: "1"
           PYTHONUNBUFFERED: "1"
         run: |
-          nox --force-color -e tests-3 -- -q --durations=15 --instafail tests/
+          nox --force-color -e tests-3 -- -v --durations=15 -o faulthandler_timeout=60 --instafail tests/
 
       - name: Create CodeCov Flags
         if: always()
@@ -288,10 +288,10 @@ jobs:
         env:
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
           SALT_REQUIREMENT: salt==${{ matrix.salt-version }}
-          SKIP_REQUIREMENTS_INSTALL: true
+          SKIP_REQUIREMENTS_INSTALL: "1"
           PYTHONUNBUFFERED: "1"
         run: |
-          nox --force-color -e tests-3 -- -q --durations=15 --instafail tests/
+          nox --force-color -e tests-3 -- -v --durations=15 -o faulthandler_timeout=60 --instafail tests/
 
       - name: Create CodeCov Flags
         if: always()

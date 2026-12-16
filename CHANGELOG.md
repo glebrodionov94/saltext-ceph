@@ -12,6 +12,8 @@ This project uses [Semantic Versioning](https://semver.org/) - MAJOR.MINOR.PATCH
   truncated detailed user inventories. Avoid deep copies of plain ID lists.
 - Run the platform matrix alongside static checks. Avoid automatic master
   ID discovery in loader tests and record the slowest pytest operations.
+- Use the Umbrella CephFS mirror daemon status route. Reject unsupported
+  CephFS, NVMe-oF and RBD options on profiles targeting Ceph 21.
 - Target Ceph 21 (Umbrella). Check the active manager version with
   `ceph_summary.compatibility` from Salt or salt-ssh.
 - Set `expected_major: 21` to refuse resource writes on other manager versions.

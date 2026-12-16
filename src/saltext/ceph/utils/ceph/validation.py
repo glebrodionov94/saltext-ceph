@@ -12,6 +12,12 @@ from saltext.ceph.utils.ceph.errors import ProtocolError
 IDENTIFIER_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
+def require_newer_dashboard(client, operation):
+    """Stop requests for upstream-only operations on a pinned Umbrella profile."""
+    if getattr(getattr(client, "config", None), "expected_major", None) == 21:
+        raise ConfigurationError(f"{operation} is unavailable in Ceph 21 Dashboard.")
+
+
 def identifier(value, label="name", pattern=IDENTIFIER_PATTERN, max_length=255):
     """Validate a bounded identifier intended for one URL path segment."""
     if not isinstance(value, str) or len(value) > max_length or not pattern.fullmatch(value):

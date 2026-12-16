@@ -1,6 +1,7 @@
 """Current public Ceph Dashboard NVMe-oF namespace operations."""
 
 from saltext.ceph.utils.ceph import nvmeof
+from saltext.ceph.utils.ceph import validation
 from saltext.ceph.utils.ceph.errors import ConfigurationError
 
 NAMESPACE_PATH = f"{nvmeof.BASE_PATH}/subsystem"
@@ -476,6 +477,7 @@ def namespace_unpin(
 ):
     """Unpin a namespace load-balancing group after confirmation."""
     nvmeof.confirmed(confirm, "Unpinning an NVMe-oF namespace")
+    validation.require_newer_dashboard(client, "NVMe-oF namespace unpin")
     data = _routing(gw_group, server_address, traddr)
     return nvmeof.request(client, "PUT", _member_path(nqn, nsid, "unpin"), data=data)
 

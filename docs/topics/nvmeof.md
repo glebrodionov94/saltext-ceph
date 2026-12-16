@@ -27,7 +27,7 @@ salt-call --local ceph_nvmeof.gateway_listener_info \
 salt-call --local ceph_nvmeof.gateway_set_io_stats true gw_group=alpha
 salt-call --local ceph_nvmeof.gateway_thread_stats gw_group=alpha
 salt-call --local ceph_nvmeof.gateway_refresh_network \
-  server_address=gw1.example confirm=true
+  nqn=nqn.2026-09.io.example:storage server_address=gw1.example confirm=true
 
 salt-call --local ceph_nvmeof.spdk_log_level all_log_flags=true
 salt-call --local ceph_nvmeof.spdk_set_log_level \
@@ -40,6 +40,10 @@ salt-call --local ceph_nvmeof.spdk_disable_log_level \
 it requires `confirm=true` and an explicit `server_address` or legacy `traddr`.
 The two routing arguments are gateway selectors here; a listener's transport
 address is independently named `traddr` by the listener API.
+
+For Ceph 21 pass an explicit subsystem NQN when refreshing the network.
+Namespace unpin, subsystem creation with `model_name` and host removal with
+`keep_connections=true` require newer Dashboard contracts.
 
 ## Subsystems, listeners, hosts, and connections
 
@@ -183,7 +187,6 @@ nvme-subsystem:
   ceph_nvmeof.subsystem_present:
     - name: nqn.2026-09.io.example:storage
     - serial_number: SN-1
-    - model_name: Ceph bdev Controller
     - max_namespaces: 128
     - network_mask:
         - 192.0.2.0/24
