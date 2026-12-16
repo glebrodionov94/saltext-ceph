@@ -179,8 +179,9 @@ def test_present_polls_stale_service_cache_and_accepts_omitted_false(monkeypatch
     get = Mock(side_effect=[envelope(before), envelope(before), envelope(after)])
     update = Mock(return_value=envelope(status=201))
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -204,7 +205,9 @@ def test_present_polls_stale_service_cache_and_accepts_omitted_false(monkeypatch
 
 def test_present_reports_failed_post_read(monkeypatch):
     before = resource({**SPEC, "placement": {"count": 1, "label": "rgw"}})
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
+    clock = Mock()
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -262,8 +265,9 @@ def test_absent_polls_until_stale_service_disappears(monkeypatch):
     )
     get = Mock(side_effect=[envelope(existing), envelope(existing)])
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",

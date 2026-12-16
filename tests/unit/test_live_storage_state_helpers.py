@@ -45,8 +45,7 @@ def _rgw_daemon_response():
 
 def _patch_clock(monkeypatch):
     clock = _Clock()
-    monkeypatch.setattr(live_storage.time, "monotonic", clock.monotonic)
-    monkeypatch.setattr(live_storage.time, "sleep", clock.sleep)
+    monkeypatch.setattr(live_storage, "time", clock)
     return clock
 
 

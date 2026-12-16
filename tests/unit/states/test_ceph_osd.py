@@ -156,8 +156,9 @@ def test_absent_polls_past_a_stale_read_after_successful_removal(monkeypatch):
     list_ = Mock(return_value=envelope([item()]))
     presence = Mock(side_effect=[envelope([flag_item()]), envelope([])])
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -190,8 +191,9 @@ def test_absent_succeeds_when_task_errors_but_osd_converges_to_absent(monkeypatc
     )
     wait = Mock(side_effect=TaskFailedError("original asynchronous removal failure"))
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -228,8 +230,9 @@ def test_absent_preserves_task_and_repeated_read_errors(monkeypatch):
     )
     wait = Mock(side_effect=TaskFailedError("original asynchronous removal failure"))
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0, 1.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -266,8 +269,9 @@ def test_absent_preserves_repeated_read_error_after_successful_mutation(monkeypa
         ]
     )
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0, 1.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -296,8 +300,9 @@ def test_absent_preserves_mutation_error_when_osd_remains(monkeypatch):
     presence = Mock(return_value=envelope([flag_item()]))
     remove = Mock(side_effect=TransportError("original mutation failure"))
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -504,8 +509,9 @@ def test_absent_preserves_both_initial_presence_read_errors(monkeypatch):
 
 def test_absent_does_not_treat_a_malformed_presence_read_as_absence(monkeypatch):
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",

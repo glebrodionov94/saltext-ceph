@@ -102,8 +102,9 @@ def test_present_creates_waits_and_verifies(monkeypatch):
     )
     wait = Mock(return_value=envelope({"success": True}))
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -135,8 +136,9 @@ def test_present_polls_stale_cache_after_update(monkeypatch):
     )
     set_labels = Mock(return_value=envelope(status=204))
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -159,7 +161,9 @@ def test_present_polls_stale_cache_after_update(monkeypatch):
 def test_present_reports_bounded_timeout_when_update_stays_stale(monkeypatch):
     stale = host(labels=[])
     update = Mock(return_value=envelope(status=204))
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
+    clock = Mock()
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -183,7 +187,9 @@ def test_present_reports_bounded_timeout_when_update_stays_stale(monkeypatch):
 
 def test_present_reports_bounded_timeout_when_created_host_stays_hidden(monkeypatch):
     create = Mock(return_value=envelope(status=201))
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
+    clock = Mock()
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -269,8 +275,9 @@ def test_absent_deletes_waits_and_verifies(monkeypatch):
     )
     wait = Mock(return_value=envelope({"success": True}))
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -285,7 +292,9 @@ def test_absent_deletes_waits_and_verifies(monkeypatch):
 
 def test_absent_reports_bounded_timeout_when_deleted_host_stays_visible(monkeypatch):
     delete = Mock(return_value=envelope(status=204))
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
+    clock = Mock()
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -327,12 +336,9 @@ def test_absent_can_drain_service_instances_before_stale_delete(monkeypatch):
     delete = Mock(return_value=envelope(status=204))
     wait = Mock(return_value=envelope({"success": True}))
     sleep = Mock()
-    monkeypatch.setattr(
-        state.reconcile.time,
-        "monotonic",
-        Mock(side_effect=[0.0, 0.0, 0.0, 0.0]),
-    )
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0, 0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -372,7 +378,9 @@ def test_absent_drain_times_out_before_delete_when_daemons_remain(monkeypatch):
     running = host()
     running["service_instances"] = [{"type": "mgr", "count": 1}]
     delete = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
+    clock = Mock()
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",

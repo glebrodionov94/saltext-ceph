@@ -177,8 +177,9 @@ def test_filesystem_absent_waits_for_stale_mds_daemon_cache(monkeypatch):
     )
     daemons = Mock(side_effect=[envelope([mds_daemon()]), envelope([])])
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -204,8 +205,9 @@ def test_filesystem_absent_waits_for_stale_mds_daemon_cache(monkeypatch):
 def test_filesystem_absent_rechecks_orphaned_mds_daemons_on_idempotent_run(monkeypatch):
     daemons = Mock(side_effect=[envelope([mds_daemon()]), envelope([])])
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
