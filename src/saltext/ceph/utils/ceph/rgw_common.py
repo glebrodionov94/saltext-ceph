@@ -200,6 +200,13 @@ def _redact(value):
     return deepcopy(value), False
 
 
+def identifier_response(response, label):
+    """Detach immutable string IDs without recursive JSON copying or secret traversal."""
+    if not isinstance(response.data, list) or not all(isinstance(v, str) for v in response.data):
+        raise ProtocolError(f"{label} returned an unexpected response shape.")
+    return APIResponse(response.status, response.data.copy(), response.headers)
+
+
 def safe_response(response, label, *, shape="any", include_secrets=False):
     """Validate an RGW response, detach it, and redact credentials by default."""
     boolean(include_secrets, "include_secrets")

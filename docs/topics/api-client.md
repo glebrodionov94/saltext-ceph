@@ -176,3 +176,26 @@ has validated the client, typed adapters, execution-module loading, and
 reversible metadata states against Ceph 20.2.4 Tentacle. Production CA handling,
 end-to-end salt-ssh, master runners, beacons on a real event bus, and destructive
 storage lifecycles still require environment-specific acceptance tests.
+
+## Ceph 21 write checks
+
+Run `salt-call --local ceph_summary.compatibility` or
+`salt-ssh ceph-admin ceph_summary.compatibility`. The result includes a
+numeric release string, major, target_major and compatible. The source is
+the active manager's [summary controller](https://github.com/ceph/ceph/blob/umbrella/src/pybind/mgr/dashboard/controllers/summary.py).
+It is not a daemon inventory.
+
+Set both keys under the same profile as the Dashboard URL.
+
+```yaml
+expected_major: 21
+expected_fsid: 11111111-1111-1111-1111-111111111111
+```
+
+With this configuration each resource write first reads the summary and
+then the cluster FSID. Grant read access to both endpoints. A version
+mismatch, unavailable endpoint, invalid response or wrong FSID prevents
+the write. Reads remain available during a rolling upgrade. Authentication
+requests are exempt. Without expected_major the version check is disabled
+and the optional FSID check is cached for the session. These checks are
+separate HTTP requests. Route the profile to a single cluster.

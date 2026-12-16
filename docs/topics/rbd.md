@@ -13,12 +13,13 @@ header. `limit=-1` requests all matching images; otherwise `limit` is positive.
 
 ```bash
 salt-call --local ceph_rbd.list pool_name=rbd offset=0 limit=25 sort=+name
-salt-call --local ceph_rbd.list pool_name=rbd namespace=tenant search=vm-
+salt-call --local ceph_rbd.list pool_name=rbd limit=25 search=vm-
 salt-call --local ceph_rbd.get rbd/tenant/vm-1 omit_usage=true
 ```
 
-The `namespace` list filter and `omit_usage=true` are available on current Ceph
-main. Omit them for Reef. All other resource routes use API version `1.0`.
+Umbrella supports `omit_usage=true` on image reads. Its list operation does
+not accept the newer `namespace` filter. Use an exact namespaced image
+specification with `get`. Omit both optional parameters for Reef. All other resource routes use API version `1.0`.
 
 Create accepts byte counts for image size and layout values. Features can be a
 JSON list or a comma-separated string. Configuration and metadata are mappings;

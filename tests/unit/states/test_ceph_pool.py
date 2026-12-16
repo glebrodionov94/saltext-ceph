@@ -112,8 +112,9 @@ def test_present_polls_until_created_pool_is_visible(monkeypatch):
     value = resource()
     sleep = Mock()
     list_ = Mock(side_effect=[envelope([]), envelope([]), envelope([value])])
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[10.0, 10.25]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [10.0, 10.25]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -231,12 +232,9 @@ def test_present_only_attempts_one_post_create_correction(monkeypatch):
     created = resource(pg_num=32)
     sleep = Mock()
     update = Mock(return_value=envelope(status=201))
-    monkeypatch.setattr(
-        state.reconcile.time,
-        "monotonic",
-        Mock(side_effect=[10.0, 20.0, 20.5]),
-    )
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [10.0, 20.0, 20.5]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -270,8 +268,9 @@ def test_present_only_attempts_one_post_create_correction(monkeypatch):
 
 def test_present_fails_after_convergence_timeout(monkeypatch):
     sleep = Mock()
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[10.0, 10.5]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [10.0, 10.5]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",
@@ -384,8 +383,9 @@ def test_absent_polls_until_deleted_pool_disappears(monkeypatch):
     sleep = Mock()
     list_ = Mock(side_effect=[envelope([value]), envelope([value]), envelope([])])
     get = Mock(return_value=envelope(value))
-    monkeypatch.setattr(state.reconcile.time, "monotonic", Mock(side_effect=[10.0, 10.25]))
-    monkeypatch.setattr(state.reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [10.0, 10.25]
+    monkeypatch.setattr(state.reconcile, "time", clock)
     monkeypatch.setattr(
         state,
         "__salt__",

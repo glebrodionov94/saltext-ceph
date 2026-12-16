@@ -82,9 +82,11 @@ retention entry does not.
 
 ## Snapshot mirroring
 
-The `/api/cephfs/mirror` controller exists in current Ceph and is absent in Reef.
-It covers enable/disable, peers, mirrored directories, checkpoints, daemon status,
-and synchronization status.
+Ceph 21 supports mirror peers, bootstrap tokens and daemon status through
+`/api/cephfs/mirror`. Enable mirroring separately before managing peers.
+The enable/disable, mirrored directory, checkpoint and per-filesystem status
+operations below require newer Dashboard routes. The controller is absent
+in Reef.
 
 Bootstrap tokens are reusable credentials. `mirror_create_token` writes the token
 atomically to an absolute local file and uses mode `0600` on POSIX. It refuses to
@@ -93,13 +95,11 @@ file. Neither operation returns the token to Salt. Under salt-ssh, both paths ar
 on the controller.
 
 ```bash
-salt-call --local cephfs.mirror_enable archive
+salt-call --local cephfs.mirror_daemon_status
 salt-call --local cephfs.mirror_create_token archive client.mirror remote \
   /run/secrets/archive-mirror.token
 salt-call --local cephfs.mirror_add_peer archive \
   /run/secrets/archive-mirror.token
-salt-call --local cephfs.mirror_add_directory archive /projects
-salt-call --local cephfs.mirror_status archive
 ```
 
 Disabling mirroring and removing peers, directories, or checkpoints require
@@ -143,11 +143,6 @@ archive-schedule:
     - retention:
         d: 7
     - active: true
-
-archive-mirror-path:
-  cephfs.mirror_directory_present:
-    - name: /projects/archive
-    - filesystem: archive
 ```
 
 The available state functions are:

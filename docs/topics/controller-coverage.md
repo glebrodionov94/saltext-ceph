@@ -5,6 +5,25 @@ Ceph rather than by Dashboard screens. This inventory makes omissions reviewable
 when upstream adds or changes a controller. A mapped controller can expose more
 than one Salt module when its resource families have different contracts.
 
+## Ceph 21 target
+
+The Umbrella controller tree at
+[`9803085`](https://github.com/ceph/ceph/tree/98030858aceae0de604e678f99d373a2456e4218/src/pybind/mgr/dashboard/controllers)
+was compared with the main revision recorded below. Four files differed.
+`home.py` serves the UI. The public differences relevant to this extension
+are in `cephfs.py`, `nvmeof.py` and `rbd.py`.
+
+| Area | Ceph 21 behavior |
+| --- | --- |
+| CephFS | Use `/api/cephfs/mirror/daemon-status`. Mirror peer and bootstrap endpoints exist. Enable/disable, directory, checkpoint and filesystem mirror status routes require newer controllers. |
+| NVMe-oF | Supply an NQN for gateway network refresh. Namespace unpin, creation with model name and host removal with connection retention require newer controllers. |
+| RBD | Use the full image spec for namespaced reads. Namespace filtering of the image collection requires a newer controller. |
+
+Set `expected_major: 21` for the typed adapters to reject these unsupported
+operations before sending them. Raw requests via `ceph.query` do not run
+adapter-specific checks. This review compares source contracts only. It
+does not verify a live cluster or guarantee behavior of vendor backports.
+
 ## Public controllers
 
 | Ceph controller source | Salt execution module |

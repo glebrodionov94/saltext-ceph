@@ -3,8 +3,10 @@
 from unittest.mock import Mock
 
 import pytest
+from salt.exceptions import CommandExecutionError
 
 from saltext.ceph.states import ceph_rgw_user as state
+from saltext.ceph.utils.ceph.errors import APIError
 
 
 def envelope(data=None, status=200):
@@ -33,7 +35,9 @@ def reads(users=None, details=None):
     details = user() if details is None else details
     return {
         "ceph_rgw_user.list_users": Mock(return_value=envelope(users)),
-        "ceph_rgw_user.get_user": Mock(return_value=envelope(details)),
+        "ceph_rgw_user.get_user": Mock(
+            return_value=envelope(details), side_effect=None if users else APIError(404)
+        ),
     }
 
 
@@ -63,6 +67,7 @@ def test_present_is_idempotent_and_normalizes_admin_ops_booleans(monkeypatch):
         suspended=False,
     )
     assert result["result"] is True
+    salt["ceph_rgw_user.list_users"].assert_not_called()
     assert not result["changes"]
     salt["ceph_rgw_user.update_user"].assert_not_called()
 
@@ -122,14 +127,14 @@ def test_present_plans_creation_without_exposing_secret_source(monkeypatch, tmp_
 
 
 def test_present_creates_waits_and_post_reads(monkeypatch):
-    listing = Mock(side_effect=[envelope([]), envelope(["alice"])])
+    listing = Mock(return_value=envelope([]))
     create = Mock(
         return_value=envelope({"name": "rgw/user/create", "metadata": {"uid": "alice"}}, 202)
     )
     wait = Mock(return_value=envelope({"success": True}))
     salt = {
         "ceph_rgw_user.list_users": listing,
-        "ceph_rgw_user.get_user": Mock(return_value=envelope(user())),
+        "ceph_rgw_user.get_user": Mock(side_effect=[APIError(404), envelope(user())]),
         "ceph_rgw_user.create_user": create,
         "ceph_task.wait": wait,
     }
@@ -156,10 +161,6 @@ def test_present_rejects_tenant_creation_before_mutation(monkeypatch):
 def test_present_updates_only_readable_fields(monkeypatch):
     before = user(display_name="Old")
     salt = reads(details=before)
-    salt["ceph_rgw_user.list_users"].side_effect = [
-        envelope(["alice"]),
-        envelope(["alice"]),
-    ]
     salt["ceph_rgw_user.get_user"].side_effect = [
         envelope(before),
         envelope(user()),
@@ -186,7 +187,8 @@ def test_absent_requires_confirmation_and_then_verifies(monkeypatch):
     monkeypatch.setattr(state, "__salt__", salt)
     assert state.absent("alice")["result"] is False
     delete.assert_not_called()
-    salt["ceph_rgw_user.list_users"].side_effect = [envelope(["alice"]), envelope([])]
+    salt["ceph_rgw_user.get_user"].side_effect = [envelope(user()), APIError(404)]
+    salt["ceph_rgw_user.list_users"].return_value = envelope([])
     result = state.absent("alice", confirm=True)
     assert result["result"] is True
     delete.assert_called_once_with("alice", daemon_name=None, confirm=True, profile="default")
@@ -196,10 +198,6 @@ def test_subuser_update_never_rotates_credentials(monkeypatch):
     before = user(subusers=[{"id": "alice:swift", "permissions": "read"}])
     after = user(subusers=[{"id": "alice:swift", "permissions": "read-write"}])
     salt = reads(details=before)
-    salt["ceph_rgw_user.list_users"].side_effect = [
-        envelope(["alice"]),
-        envelope(["alice"]),
-    ]
     salt["ceph_rgw_user.get_user"].side_effect = [envelope(before), envelope(after)]
     salt["ceph_rgw_user.create_subuser"] = Mock(return_value=envelope(status=201))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -215,10 +213,6 @@ def test_subuser_update_never_rotates_credentials(monkeypatch):
 def test_subuser_present_creates_then_post_reads(monkeypatch):
     after = user(subusers=[{"id": "alice:swift", "permissions": "read"}])
     salt = reads()
-    salt["ceph_rgw_user.list_users"].side_effect = [
-        envelope(["alice"]),
-        envelope(["alice"]),
-    ]
     salt["ceph_rgw_user.get_user"].side_effect = [envelope(user()), envelope(after)]
     salt["ceph_rgw_user.create_subuser"] = Mock(return_value=envelope(status=201))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -257,10 +251,6 @@ def test_subuser_delete_requires_confirm(monkeypatch):
 def test_subuser_delete_confirms_and_post_reads(monkeypatch):
     before = user(subusers=[{"id": "alice:swift", "permissions": "full-control"}])
     salt = reads(details=before)
-    salt["ceph_rgw_user.list_users"].side_effect = [
-        envelope(["alice"]),
-        envelope(["alice"]),
-    ]
     salt["ceph_rgw_user.get_user"].side_effect = [envelope(before), envelope(user())]
     salt["ceph_rgw_user.delete_subuser"] = Mock(return_value=envelope(status=204))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -281,10 +271,6 @@ def test_subuser_delete_confirms_and_post_reads(monkeypatch):
 def test_capability_create_and_postcondition(monkeypatch):
     after = user(caps=[{"type": "buckets", "perm": "write, read"}])
     salt = reads()
-    salt["ceph_rgw_user.list_users"].side_effect = [
-        envelope(["alice"]),
-        envelope(["alice"]),
-    ]
     salt["ceph_rgw_user.get_user"].side_effect = [envelope(user()), envelope(after)]
     salt["ceph_rgw_user.create_capability"] = Mock(return_value=envelope(status=201))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -304,10 +290,6 @@ def test_capability_permission_drift_requires_confirmed_replace(monkeypatch):
     assert "replace=True" in result["comment"]
     salt["ceph_rgw_user.delete_capability"].assert_not_called()
 
-    salt["ceph_rgw_user.list_users"].side_effect = [
-        envelope(["alice"]),
-        envelope(["alice"]),
-    ]
     salt["ceph_rgw_user.get_user"].side_effect = [envelope(before), envelope(after)]
     result = state.capability_present(
         "buckets", "alice", "read,write", replace=True, confirm_replace=True
@@ -406,10 +388,6 @@ def test_managed_policies_compute_attach_and_detach(monkeypatch):
     before = user(managed_user_policies=["arn:old"])
     after = user(managed_user_policies=["arn:new"])
     salt = reads(details=before)
-    salt["ceph_rgw_user.list_users"].side_effect = [
-        envelope(["alice"]),
-        envelope(["alice"]),
-    ]
     salt["ceph_rgw_user.get_user"].side_effect = [envelope(before), envelope(after)]
     salt["ceph_rgw_user.update_user"] = Mock(return_value=envelope(status=200))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -418,3 +396,16 @@ def test_managed_policies_compute_attach_and_detach(monkeypatch):
     kwargs = salt["ceph_rgw_user.update_user"].call_args.kwargs
     assert kwargs["account_policies"] == {"attach": ["arn:new"], "detach": ["arn:old"]}
     assert kwargs["confirm_policy_detach"] is True
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429, 500, 503])
+def test_lookup_failure_cannot_create_a_listed_user(monkeypatch, status):
+    salt = reads()
+    salt["ceph_rgw_user.get_user"].side_effect = CommandExecutionError(
+        "Dashboard error", info={"status": status}
+    )
+    salt["ceph_rgw_user.create_user"] = Mock()
+    monkeypatch.setattr(state, "__salt__", salt)
+    assert state.present("alice", "Alice")["result"] is False
+    salt["ceph_rgw_user.create_user"].assert_not_called()
+    assert salt["ceph_rgw_user.list_users"].call_count == int(status == 404)

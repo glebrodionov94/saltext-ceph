@@ -117,14 +117,9 @@ def _reef_encryption_config(config):
 
 
 def _list_response(response, stats):
-    if not isinstance(response.data, list):
-        raise ProtocolError("RGW bucket list returned an unexpected response shape.")
-    if stats:
-        if not all(isinstance(item, Mapping) for item in response.data):
-            raise ProtocolError("RGW bucket list returned an unexpected response shape.")
-    elif not all(isinstance(item, str) for item in response.data):
-        raise ProtocolError("RGW bucket list returned an unexpected response shape.")
-    return common.safe_response(response, "RGW bucket list")
+    if not stats:
+        return common.identifier_response(response, "RGW bucket list")
+    return common.safe_response(response, "RGW bucket list", shape="mapping_list")
 
 
 def list_buckets(client, stats=False, daemon_name=None, uid=None):

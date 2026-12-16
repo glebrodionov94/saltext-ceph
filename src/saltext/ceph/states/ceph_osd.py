@@ -36,23 +36,23 @@ def __virtual__():
     return __virtualname__
 
 
-def _items(profile):
-    return reconcile.data(
-        __salt__["ceph_osd.list"](limit=-1, profile=profile),
+def _find(svc_id, profile):
+    """The smallest non-negative ID containing the requested digits is the ID itself."""
+    svc_id = osd.normalize_osd_id(svc_id)
+    items = reconcile.data(
+        __salt__["ceph_osd.list"](search=str(svc_id), sort="+id", limit=1, profile=profile),
         "Ceph OSD list",
         expected=list,
     )
-
-
-def _find(svc_id, profile):
-    svc_id = osd.normalize_osd_id(svc_id)
-    for item in _items(profile):
-        if not isinstance(item, Mapping):
-            raise ProtocolError("Ceph OSD list returned an unexpected response shape.")
-        item_id = item.get("id", item.get("osd"))
-        if item_id == svc_id:
-            return dict(item)
-    return None
+    if not items:
+        return None
+    if len(items) != 1 or not isinstance(items[0], Mapping):
+        raise ProtocolError("Ceph OSD search returned an invalid page.")
+    item = items[0]
+    item_id = item.get("id", item.get("osd"))
+    if isinstance(item_id, bool) or not isinstance(item_id, int) or item_id < 0:
+        raise ProtocolError("Ceph OSD search returned an invalid ID.")
+    return dict(item) if item_id == svc_id else None
 
 
 def _individual_items(profile):
@@ -62,7 +62,6 @@ def _individual_items(profile):
         "Ceph individual OSD flags",
         expected=list,
     )
-    items = []
     for item in values:
         if (
             not isinstance(item, Mapping)
@@ -72,8 +71,7 @@ def _individual_items(profile):
             or not all(isinstance(flag, str) for flag in item["flags"])
         ):
             raise ProtocolError("Ceph individual OSD flags have an unexpected shape.")
-        items.append({"osd": item["osd"], "flags": list(item["flags"])})
-    return items
+    return values
 
 
 def _removal_status(svc_id, profile):
@@ -271,10 +269,12 @@ def flags_managed(
 
 
 def _individual_current(ids, desired, profile):
+    wanted = set(ids)
     by_id = {}
     for item in _individual_items(profile):
-        by_id[item["osd"]] = set(item["flags"])
-    missing = set(ids).difference(by_id)
+        if item["osd"] in wanted:
+            by_id[item["osd"]] = set(item["flags"])
+    missing = wanted.difference(by_id)
     if missing:
         raise ConfigurationError(
             "Individual flags reference missing OSDs: "

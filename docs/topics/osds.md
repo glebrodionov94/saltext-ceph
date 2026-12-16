@@ -49,7 +49,7 @@ salt-call --local ceph_osd.mark 7 lost confirm=true
 
 Cluster-wide flags are a complete replacement API. Read the current list before
 calling `set_flags`, retain Ceph's non-removable flags, and use the OSD flag state
-for GitOps reconciliation. Individual updates accept only `noin`, `noout`,
+for state runs. Individual updates accept only `noin`, `noout`,
 `noup`, and `nodown`, with `null` meaning no change.
 
 The implementation follows the [current OSD controller](https://github.com/ceph/ceph/blob/main/src/pybind/mgr/dashboard/controllers/osd.py),

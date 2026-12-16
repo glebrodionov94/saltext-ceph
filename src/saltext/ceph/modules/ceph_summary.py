@@ -20,3 +20,17 @@ def get(profile="default"):
         salt-call --local ceph_summary.get
     """
     return salt_adapter.invoke(summary_api.get, __opts__, __pillar__, __context__, profile)
+
+
+def compatibility(profile="default"):
+    """Check the active manager release against Ceph 21 (Umbrella).
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local ceph_summary.compatibility
+    """
+    return salt_adapter.invoke(
+        summary_api.compatibility, __opts__, __pillar__, __context__, profile
+    )

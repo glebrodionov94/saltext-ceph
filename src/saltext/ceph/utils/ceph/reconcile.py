@@ -3,6 +3,7 @@
 import time
 from collections.abc import Mapping
 
+from saltext.ceph.utils.ceph.errors import APIError
 from saltext.ceph.utils.ceph.errors import ConfigurationError
 from saltext.ceph.utils.ceph.errors import ProtocolError
 
@@ -31,6 +32,14 @@ def data(value, label="Ceph read", expected=None):
     if expected is not None and not isinstance(result["data"], expected):
         raise ProtocolError(f"{label} returned an unexpected response shape.")
     return result["data"]
+
+
+def is_not_found(error):
+    """Recognize a structured HTTP 404 from the client or the Salt adapter."""
+    if isinstance(error, APIError):
+        return error.status == 404
+    info = getattr(error, "info", None)
+    return isinstance(info, Mapping) and info.get("status") == 404
 
 
 def wait_if_accepted(

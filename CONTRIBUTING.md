@@ -41,7 +41,7 @@ commit hashes; Dependabot maintains those pins.
 - Keep secrets out of source, examples, fixtures, Salt output, and task data.
   Use file-backed secret arguments where the extension provides them.
 - Require an explicit confirmation argument for destructive API operations and
-  preserve Salt test mode in states and GitOps runners.
+  preserve Salt test mode in states.
 - Add a [Towncrier fragment][changelog] for user-visible changes. Do not edit
   released changelog entries by hand.
 - Update documentation for new public functions and run the generated reference

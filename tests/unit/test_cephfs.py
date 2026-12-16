@@ -350,3 +350,33 @@ def test_write_file_api_requires_confirmation_before_reading_source(monkeypatch)
     with pytest.raises(ConfigurationError, match="confirm=True"):
         cephfs_api.write_file({}, {}, {}, 1, "/data/file", "C:/secret.txt")
     read_text.assert_not_called()
+
+
+def test_umbrella_mirror_daemon_endpoint(client):
+    client.config.expected_major = 21
+    cephfs_mirror.daemon_status(client)
+    client.request.assert_called_once_with(
+        "GET", "/api/cephfs/mirror/daemon-status", api_version="1.0"
+    )
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda c: cephfs_mirror.enable(c, "archive"),
+        lambda c: cephfs_mirror.disable(c, "archive", confirm=True),
+        lambda c: cephfs_mirror.directory_list(c, "archive"),
+        lambda c: cephfs_mirror.add_directory(c, "archive", "/data"),
+        lambda c: cephfs_mirror.remove_directory(c, "archive", "/data", confirm=True),
+        lambda c: cephfs_mirror.checkpoint_list(c, "archive", "/data"),
+        lambda c: cephfs_mirror.checkpoint_now(c, "archive", "/data"),
+        lambda c: cephfs_mirror.add_checkpoint(c, "archive", "/data", "daily"),
+        lambda c: cephfs_mirror.remove_checkpoint(c, "archive", "/data", "daily", confirm=True),
+        lambda c: cephfs_mirror.status(c, "archive"),
+    ],
+)
+def test_umbrella_rejects_unavailable_mirror_operations(client, operation):
+    client.config.expected_major = 21
+    with pytest.raises(ConfigurationError, match="Ceph 21"):
+        operation(client)
+    client.request.assert_not_called()

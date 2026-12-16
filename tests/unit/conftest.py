@@ -30,7 +30,10 @@ def master_opts(tmp_path):  # pragma: no cover
     require root permissions.
     """
     root_dir = tmp_path / "master"
-    opts = salt.config.master_config(None)
+    # Avoid DNS/interface discovery for every SSH and runner loader on hosted runners.
+    defaults = salt.config.DEFAULT_MASTER_OPTS.copy()
+    defaults["id"] = "saltext-ceph-test-master"
+    opts = salt.config.master_config(None, defaults=defaults)
     opts["__role"] = "master"
     opts["root_dir"] = str(root_dir)
     for name in ("cachedir", "pki_dir", "sock_dir", "conf_dir"):

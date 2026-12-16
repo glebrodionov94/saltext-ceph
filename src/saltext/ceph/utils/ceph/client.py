@@ -155,6 +155,7 @@ class CephClient:
             raise ProtocolError("Ceph authentication returned no usable token.")
         if result.data.get("pwdUpdateRequired"):
             raise ProtocolError("Ceph account requires a password update before API use.")
+        self._fsid_verified = False
         self._token = token
         self._identity = self._public_identity(result.data)
         return APIResponse(result.status, dict(self._identity), result.headers)
@@ -222,6 +223,31 @@ class CephClient:
         """
         if self._closed:
             raise ConfigurationError("Ceph client is closed.")
+        method = self._validate_request(method, path, api_version)
+        if self._token is None:
+            self._login()
+        read_only = method in ("GET", "HEAD")
+        if not read_only:
+            self._check_target()
+        for attempt in range(2):
+            response = self._send(
+                method, path, api_version, params=params, data=data, token=self._token
+            )
+            try:
+                if response.status_code != 401 or self.config.username is None:
+                    return self._decode(response, method)
+                self._token = None
+                self._identity = None
+                self._fsid_verified = False
+                if attempt or not read_only:
+                    return self._decode(response, method)
+            finally:
+                response.close()
+            self._login()
+        raise APIError(401)
+
+    @staticmethod
+    def _validate_request(method, path, api_version):
         if not isinstance(method, str) or method.upper() not in (
             "GET",
             "HEAD",
@@ -238,27 +264,35 @@ class CephClient:
             raise ConfigurationError("Use an /api/ resource path outside /api/auth.")
         if not isinstance(api_version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+", api_version):
             raise ConfigurationError("api_version must be a quoted major.minor string.")
-        if self._token is None:
-            self._login()
-        if method in ("POST", "PUT", "PATCH", "DELETE") and self.config.expected_fsid:
-            self._verify_fsid()
-        response = self._send(
-            method, path, api_version, params=params, data=data, token=self._token
+        return method
+
+    def compatibility(self):
+        """Return the active manager release without exposing summary task data."""
+        response = self.request("GET", "/api/summary", api_version="1.0")
+        data = response.data
+        version = data.get("version") if isinstance(data, dict) else None
+        match = re.fullmatch(
+            r"(?:ceph version )?([0-9]{1,3}\.[0-9]{1,5}\.[0-9]{1,6})(?:[-+ ].*)?",
+            version if isinstance(version, str) else "",
         )
-        if response.status_code == 401 and self.config.username is not None:
-            self._token = None
-            if method in ("GET", "HEAD"):
-                response.close()
-                self._login()
-                response = self._send(
-                    method, path, api_version, params=params, data=data, token=self._token
-                )
-        try:
-            if response.status_code == 401 and self.config.username is not None:
-                self._token = None
-            return self._decode(response, method)
-        finally:
-            response.close()
+        if not match:
+            raise ProtocolError("Ceph summary returned an invalid manager version.")
+        release = match.group(1)
+        major = int(release.split(".")[0])
+        return {
+            "version": release,
+            "major": major,
+            "target_major": 21,
+            "compatible": major == 21,
+        }
+
+    def _check_target(self):
+        if self.config.expected_major is not None:
+            if self.compatibility()["major"] != self.config.expected_major:
+                raise ConfigurationError("Ceph manager version does not match expected_major.")
+            self._fsid_verified = False
+        if self.config.expected_fsid:
+            self._verify_fsid()
 
     def _verify_fsid(self):
         """Verify the configured cluster identity once before the first write."""

@@ -153,11 +153,13 @@ def test_wait_polls_executing_then_returns_matching_finished(client, monkeypatch
             ]
         ),
     ]
-    monkeypatch.setattr(task.time, "sleep", Mock())
+    clock = Mock()
+    clock.monotonic.return_value = 0.0
+    monkeypatch.setattr(task, "time", clock)
     result = task.wait(client, "service/create", metadata, timeout=5, interval=0.1)
     assert result.data["success"] is True
     assert client.request.call_count == 2
-    task.time.sleep.assert_called_once()  # pylint: disable=no-member
+    clock.sleep.assert_called_once()
 
 
 def test_wait_uses_metadata_as_subset(client):
@@ -256,8 +258,7 @@ def test_wait_times_out_without_sleeping_past_deadline(client, monkeypatch):
     client.request.return_value = task_list()
     monotonic = Mock(side_effect=[0.0, 0.0, 0.1])
     sleep = Mock()
-    monkeypatch.setattr(task.time, "monotonic", monotonic)
-    monkeypatch.setattr(task.time, "sleep", sleep)
+    monkeypatch.setattr(task, "time", Mock(monotonic=monotonic, sleep=sleep))
     with pytest.raises(TaskTimeoutError):
         task.wait(client, "service/create", timeout=0.1, interval=1)
     sleep.assert_called_once_with(0.1)

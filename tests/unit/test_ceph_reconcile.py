@@ -98,8 +98,9 @@ def test_wait_if_accepted_rejects_invalid_or_unsupported_tasks(response, salt, e
 def test_wait_for_convergence_polls_until_predicate_matches(monkeypatch):
     read = Mock(side_effect=[{"ready": False}, {"ready": True}])
     sleep = Mock()
-    monkeypatch.setattr(reconcile.time, "monotonic", Mock(side_effect=[10.0, 10.25]))
-    monkeypatch.setattr(reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [10.0, 10.25]
+    monkeypatch.setattr(reconcile, "time", clock)
 
     result = reconcile.wait_for_convergence(
         read,
@@ -116,12 +117,9 @@ def test_wait_for_convergence_polls_until_predicate_matches(monkeypatch):
 def test_wait_for_convergence_uses_remaining_time_and_fails_safely(monkeypatch):
     read = Mock(return_value=None)
     sleep = Mock()
-    monkeypatch.setattr(
-        reconcile.time,
-        "monotonic",
-        Mock(side_effect=[10.0, 10.75, 11.0]),
-    )
-    monkeypatch.setattr(reconcile.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [10.0, 10.75, 11.0]
+    monkeypatch.setattr(reconcile, "time", clock)
 
     with pytest.raises(ProtocolError, match="service still exists"):
         reconcile.wait_for_convergence(

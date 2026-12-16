@@ -49,6 +49,7 @@ class ConnectionConfig:
     read_timeout: float = 30.0
     allow_http: bool = False
     expected_fsid: str | None = None
+    expected_major: int | None = None
 
     def __post_init__(self):
         if not isinstance(self.url, str) or re.search(r"[\x00-\x20\x7f]", self.url):
@@ -98,6 +99,10 @@ class ConnectionConfig:
                 or value <= 0
             ):
                 raise ConfigurationError(f"{name} must be a positive finite number.")
+        if self.expected_major is not None and (
+            not isinstance(self.expected_major, int) or self.expected_major != 21
+        ):
+            raise ConfigurationError("expected_major must be the integer 21.")
         if self.expected_fsid is not None:
             if not isinstance(self.expected_fsid, str):
                 raise ConfigurationError("expected_fsid must be a UUID string.")

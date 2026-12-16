@@ -3,8 +3,10 @@
 from unittest.mock import Mock
 
 import pytest
+from salt.exceptions import CommandExecutionError
 
 from saltext.ceph.states import ceph_rgw_bucket as state
+from saltext.ceph.utils.ceph.errors import APIError
 
 
 def envelope(data=None, status=200):
@@ -55,15 +57,16 @@ def test_present_is_idempotent_for_owner_and_lock(monkeypatch):
     monkeypatch.setattr(state, "__salt__", salt)
     result = state.present("data", "alice", lock_enabled=False)
     assert result["result"] is True
+    salt["ceph_rgw_bucket.list_buckets"].assert_not_called()
     salt["ceph_rgw_bucket.update_bucket"].assert_not_called()
 
 
 def test_present_creates_with_creation_only_placement(monkeypatch):
-    listing = Mock(side_effect=[envelope([]), envelope(["data"])])
+    listing = Mock(return_value=envelope([]))
     create = Mock(return_value=envelope(status=201))
     salt = {
         "ceph_rgw_bucket.list_buckets": listing,
-        "ceph_rgw_bucket.get_bucket": Mock(return_value=envelope(bucket())),
+        "ceph_rgw_bucket.get_bucket": Mock(side_effect=[APIError(404), envelope(bucket())]),
         "ceph_rgw_bucket.create_bucket": create,
     }
     monkeypatch.setattr(state, "__salt__", salt)
@@ -83,10 +86,6 @@ def test_present_rejects_object_lock_enablement_drift(monkeypatch):
 def test_present_updates_owner_and_post_reads(monkeypatch):
     before = bucket(owner="bob")
     salt = bucket_reads(details=before)
-    salt["ceph_rgw_bucket.list_buckets"].side_effect = [
-        envelope(["data"]),
-        envelope(["data"]),
-    ]
     salt["ceph_rgw_bucket.get_bucket"].side_effect = [
         envelope(before),
         envelope(bucket()),
@@ -130,10 +129,6 @@ def test_versioning_updates_and_post_reads(monkeypatch):
     before = bucket(versioning="Suspended")
     after = bucket(versioning="Enabled")
     salt = bucket_reads(details=before)
-    salt["ceph_rgw_bucket.list_buckets"].side_effect = [
-        envelope(["data"]),
-        envelope(["data"]),
-    ]
     salt["ceph_rgw_bucket.get_bucket"].side_effect = [envelope(before), envelope(after)]
     salt["ceph_rgw_bucket.update_bucket"] = Mock(return_value=envelope(status=200))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -158,10 +153,6 @@ def test_versioning_enables_current_off_status_and_verifies(monkeypatch):
     before = bucket(versioning="Off")
     after = bucket(versioning="Enabled")
     salt = bucket_reads(details=before)
-    salt["ceph_rgw_bucket.list_buckets"].side_effect = [
-        envelope(["data"]),
-        envelope(["data"]),
-    ]
     salt["ceph_rgw_bucket.get_bucket"].side_effect = [envelope(before), envelope(after)]
     salt["ceph_rgw_bucket.update_bucket"] = Mock(return_value=envelope(status=200))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -342,10 +333,6 @@ def test_policy_updates_through_bucket_and_post_reads(monkeypatch):
     before = bucket(bucket_policy={})
     after = bucket(bucket_policy=desired)
     salt = bucket_reads(details=before)
-    salt["ceph_rgw_bucket.list_buckets"].side_effect = [
-        envelope(["data"]),
-        envelope(["data"]),
-    ]
     salt["ceph_rgw_bucket.get_bucket"].side_effect = [envelope(before), envelope(after)]
     salt["ceph_rgw_bucket.update_bucket"] = Mock(return_value=envelope(status=200))
     monkeypatch.setattr(state, "__salt__", salt)
@@ -394,3 +381,16 @@ def test_bucket_rate_limit_is_idempotent(monkeypatch):
     result = state.rate_limit_present("data.123", True, 1, 2, 3, 4)
     assert result["result"] is True
     set_.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429, 500, 503])
+def test_lookup_failure_cannot_create_a_listed_bucket(monkeypatch, status):
+    salt = bucket_reads()
+    salt["ceph_rgw_bucket.get_bucket"].side_effect = CommandExecutionError(
+        "Dashboard error", info={"status": status}
+    )
+    salt["ceph_rgw_bucket.create_bucket"] = Mock()
+    monkeypatch.setattr(state, "__salt__", salt)
+    assert state.present("data", "alice")["result"] is False
+    salt["ceph_rgw_bucket.create_bucket"].assert_not_called()
+    assert salt["ceph_rgw_bucket.list_buckets"].call_count == int(status == 404)

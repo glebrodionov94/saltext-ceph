@@ -42,7 +42,11 @@ jobs:
           pre-commit run --show-diff-on-failure --color=always --all-files
 
       - name: Check Changed Files On PR
-        if: github.event_name == 'pull_request' && fromJSON(inputs.changed-files)['repo'] == 'true'
+        shell: bash
+        if: >-
+          github.event_name == 'pull_request' &&
+          fromJSON(inputs.changed-files)['pre-commit'] != 'true' &&
+          fromJSON(inputs.changed-files)['repo'] == 'true'
         env:
           CHANGED_FILES_JSON: ${{ fromJSON(inputs.changed-files)['repo_files'] }}
         run: |

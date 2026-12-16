@@ -26,8 +26,6 @@ jobs:
 
   test:
     name: Test
-    needs:
-      - pre-commit
     uses: ./.github/workflows/test-action.yml
     permissions:
       contents: read
@@ -35,16 +33,12 @@ jobs:
 
   docs:
     name: Docs
-    needs:
-      - pre-commit
     uses: ./.github/workflows/docs-action.yml
     permissions:
       contents: read
 
   build-python-package:
     name: Python Package
-    needs:
-      - pre-commit
     uses: ./.github/workflows/package-action.yml
     permissions:
       contents: read

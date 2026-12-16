@@ -83,8 +83,9 @@ def test_cleanup_osd_absence_retries_transient_read_then_accepts_current(monkeyp
     )
     sleep = Mock()
     monkeypatch.setattr(live_osd.osd_state, "absent", absent)
-    monkeypatch.setattr(live_osd.time, "monotonic", Mock(side_effect=[0.0, 0.0]))
-    monkeypatch.setattr(live_osd.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 0.0]
+    monkeypatch.setattr(live_osd, "time", clock)
 
     result = live_osd._cleanup_osd_absence(7, retry_timeout=10.0, retry_interval=1.0)
 
@@ -113,8 +114,9 @@ def test_cleanup_osd_absence_accepts_changed_without_duplicate_delete(monkeypatc
     )
     sleep = Mock()
     monkeypatch.setattr(live_osd.osd_state, "absent", absent)
-    monkeypatch.setattr(live_osd.time, "monotonic", Mock(return_value=0.0))
-    monkeypatch.setattr(live_osd.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.return_value = 0.0
+    monkeypatch.setattr(live_osd, "time", clock)
 
     result = live_osd._cleanup_osd_absence(7)
 
@@ -141,8 +143,9 @@ def test_cleanup_osd_absence_does_not_retry_non_transient_failure(monkeypatch, c
     )
     sleep = Mock()
     monkeypatch.setattr(live_osd.osd_state, "absent", absent)
-    monkeypatch.setattr(live_osd.time, "monotonic", Mock(return_value=0.0))
-    monkeypatch.setattr(live_osd.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.return_value = 0.0
+    monkeypatch.setattr(live_osd, "time", clock)
 
     with pytest.raises(pytest.fail.Exception, match=comment):
         live_osd._cleanup_osd_absence(7)
@@ -157,8 +160,9 @@ def test_cleanup_osd_absence_stops_at_retry_deadline(monkeypatch):
     )
     sleep = Mock()
     monkeypatch.setattr(live_osd.osd_state, "absent", absent)
-    monkeypatch.setattr(live_osd.time, "monotonic", Mock(side_effect=[0.0, 1.0]))
-    monkeypatch.setattr(live_osd.time, "sleep", sleep)
+    clock = Mock(sleep=sleep)
+    clock.monotonic.side_effect = [0.0, 1.0]
+    monkeypatch.setattr(live_osd, "time", clock)
 
     with pytest.raises(pytest.fail.Exception, match="cleanup retry deadline"):
         live_osd._cleanup_osd_absence(7, retry_timeout=0.5, retry_interval=0.1)

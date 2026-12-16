@@ -9,6 +9,5 @@
 /.github/CODEOWNERS @glebrodionov94
 /SECURITY.md @glebrodionov94
 /tools/ @glebrodionov94
-/src/saltext/ceph/runners/ceph_gitops.py @glebrodionov94
 /src/saltext/ceph/utils/ceph/client.py @glebrodionov94
 /src/saltext/ceph/utils/ceph/config.py @glebrodionov94

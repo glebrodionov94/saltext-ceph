@@ -30,22 +30,47 @@ def __virtual__():
     return __virtualname__
 
 
+def _lookup(name, profile, include_service_instances):
+    """Walk substring matches in ascending order until the exact name or its successor."""
+    offset = 0
+    previous = ""
+    limit = 50
+    while True:
+        response = reconcile.envelope(
+            __salt__["ceph_host.list"](
+                sources=["orchestrator"],
+                facts=False,
+                offset=offset,
+                limit=limit,
+                search=name,
+                sort="+hostname",
+                include_service_instances=include_service_instances,
+                profile=profile,
+            ),
+            "Ceph host list",
+        )
+        items = response["data"]
+        if not isinstance(items, list) or len(items) > limit:
+            raise ProtocolError("Ceph host list returned an invalid page.")
+        for item in items:
+            key = item.get("hostname") if isinstance(item, Mapping) else None
+            if not isinstance(key, str) or name not in key or key <= previous:
+                raise ProtocolError("Ceph host search returned invalid or unordered results.")
+            if key == name:
+                return item
+            if key > name:
+                return None
+            previous = key
+        offset += len(items)
+        if len(items) < limit:
+            total = response["headers"].get("x-total-count")
+            if total is not None and str(total) != str(offset):
+                raise ProtocolError("Ceph host search returned an incomplete page.")
+            return None
+
+
 def _find(name, profile, include_service_instances=False):
-    items = reconcile.data(
-        __salt__["ceph_host.list"](
-            sources=["orchestrator"],
-            facts=False,
-            limit=-1,
-            include_service_instances=include_service_instances,
-            profile=profile,
-        ),
-        "Ceph host list",
-        expected=list,
-    )
-    item = next(
-        (entry for entry in items if isinstance(entry, Mapping) and entry.get("hostname") == name),
-        None,
-    )
+    item = _lookup(name, profile, include_service_instances)
     if item is None:
         return None
     labels = item.get("labels")

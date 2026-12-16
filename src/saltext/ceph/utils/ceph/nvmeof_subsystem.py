@@ -1,6 +1,7 @@
 """Current public NVMe-oF subsystem, listener, host, and connection APIs."""
 
 from saltext.ceph.utils.ceph import nvmeof
+from saltext.ceph.utils.ceph import validation
 from saltext.ceph.utils.ceph.errors import ConfigurationError
 
 SUBSYSTEM_PATH = f"{nvmeof.BASE_PATH}/subsystem"
@@ -109,6 +110,7 @@ def subsystem_create(
     if secure_listeners and masks is None:
         raise ConfigurationError("secure_listeners=True requires network_mask.")
     if model_name is not None:
+        validation.require_newer_dashboard(client, "NVMe-oF model_name")
         data["model_name"] = nvmeof.text(model_name, "model_name", max_length=64)
     data.update(_routing(gw_group, server_address, traddr))
     return nvmeof.request(client, "POST", SUBSYSTEM_PATH, data=data)
@@ -271,10 +273,10 @@ def host_delete(
 ):
     """Remove host access after explicit confirmation."""
     nvmeof.confirmed(confirm, "Deleting an NVMe-oF host allowlist entry")
-    params = {
-        "force": nvmeof.boolean(force, "force"),
-        "keep_connections": nvmeof.boolean(keep_connections, "keep_connections"),
-    }
+    params = {"force": nvmeof.boolean(force, "force")}
+    if nvmeof.boolean(keep_connections, "keep_connections"):
+        validation.require_newer_dashboard(client, "NVMe-oF keep_connections")
+        params["keep_connections"] = True
     params.update(_routing(gw_group, server_address, traddr))
     return nvmeof.request(client, "DELETE", _host_path(nqn, host_nqn), params=params)
 

@@ -905,3 +905,27 @@ def test_real_salt_ssh_loader_uses_controller_profile(master_opts, monkeypatch):
     assert loader["ceph_nvmeof.connection_list"](NQN)["data"] == []
     assert urls == ["https://ceph.example"]
     loader["ceph.clear_cache"](profile=None)
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        lambda c: nvmeof_namespace.namespace_unpin(c, NQN, 1, confirm=True),
+        lambda c: nvmeof_gateway.gateway_refresh_network(c, server_address="gw1", confirm=True),
+        lambda c: nvmeof_subsystem.subsystem_create(c, NQN, model_name="Ceph"),
+        lambda c: nvmeof_subsystem.host_delete(
+            c, NQN, HOST_NQN, keep_connections=True, confirm=True
+        ),
+    ],
+)
+def test_umbrella_rejects_unsupported_options(client, operation):
+    client.config.expected_major = 21
+    with pytest.raises(ConfigurationError, match="Ceph 21"):
+        operation(client)
+    client.request.assert_not_called()
+
+
+def test_umbrella_host_delete_omits_newer_options(client):
+    client.config.expected_major = 21
+    nvmeof_subsystem.host_delete(client, NQN, HOST_NQN, confirm=True)
+    assert client.request.call_args.kwargs["params"] == {"force": False}

@@ -65,5 +65,4 @@ salt-run sys.list_functions ceph
 
 Configure the Dashboard connection only after installation. The
 [API client guide](api-client.md) describes profiles, authentication, TLS, and
-salt-ssh behavior; the [GitOps guide](gitops.md) describes the recommended
-single-control-minion layout.
+salt-ssh behavior. Use a single control minion for each cluster.

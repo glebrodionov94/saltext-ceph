@@ -13,3 +13,15 @@ def __virtual__():
 def get(profile="default"):
     """Return cluster health, manager identity, tasks and mirroring counts."""
     return salt_adapter.invoke(summary_api.get, __opts__, {}, __context__, profile)
+
+
+def compatibility(profile="default"):
+    """Check the active manager release against Ceph 21 (Umbrella).
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local ceph_summary.compatibility
+    """
+    return salt_adapter.invoke(summary_api.compatibility, __opts__, {}, __context__, profile)

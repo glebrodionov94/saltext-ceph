@@ -402,3 +402,50 @@ def test_closed_session_rejects_auth_operations(client, transport, operation):
     with pytest.raises(ConfigurationError, match="closed"):
         getattr(client, operation)()
     transport.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [True, 21.0, "21", 20, 22])
+def test_invalid_target_major(value):
+    with pytest.raises(ConfigurationError, match="expected_major"):
+        ConnectionConfig(url="https://ceph.example", token="secret", expected_major=value)
+
+
+def test_manager_version_filters_task_data(client, transport):
+    transport.return_value = response(
+        data={"version": "ceph version 21.2.1 (abc) umbrella (stable)", "tasks": ["secret"]}
+    )
+    assert client.compatibility() == {
+        "version": "21.2.1",
+        "major": 21,
+        "target_major": 21,
+        "compatible": True,
+    }
+
+
+@pytest.mark.parametrize("payload", [None, [], {}, {"version": "invalid"}, {"version": 21}])
+def test_invalid_manager_summary(client, transport, payload):
+    transport.return_value = response(data=payload)
+    with pytest.raises(ProtocolError, match="manager version"):
+        client.compatibility()
+
+
+def test_guard_rechecks_manager_and_fsid_before_writes(transport):
+    fsid = "f860ca2e-757d-48ce-b74a-87052cad563f"
+    client = CephClient(
+        ConnectionConfig(
+            url="https://ceph.example", token="secret", expected_major=21, expected_fsid=fsid
+        )
+    )
+    transport.side_effect = [
+        response(data={"version": "21.2.0"}),
+        response(data=fsid),
+        response(data={}),
+        response(data={"version": "20.2.1"}),
+    ]
+    try:
+        client.request("PUT", "/api/pool/archive", api_version="1.0", data={})
+        with pytest.raises(ConfigurationError, match="expected_major"):
+            client.request("DELETE", "/api/pool/archive", api_version="1.0")
+        assert [call.args[0] for call in transport.call_args_list] == ["GET", "GET", "PUT", "GET"]
+    finally:
+        client.close()

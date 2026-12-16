@@ -208,6 +208,7 @@ def list_(client, pool_name=None, namespace=None, offset=0, limit=5, search="", 
     if pool_name is not None:
         params["pool_name"] = _name(pool_name, "pool_name")
     if namespace is not None:
+        validation.require_newer_dashboard(client, "The RBD namespace list filter")
         params["namespace"] = _name(namespace, "namespace")
     response = client.request("GET", IMAGE_PATH, api_version=LIST_API_VERSION, params=params)
     response = _copy_mapping_list_response(response, "Ceph RBD image list")

@@ -365,3 +365,10 @@ def test_default_features_and_clone_format_validate_responses(client):
 def test_api_rejects_unknown_operation():
     with pytest.raises(ConfigurationError, match="Unknown RBD operation"):
         rbd_api.call({}, {}, {}, "missing")
+
+
+def test_umbrella_rejects_unsupported_namespace_filter(client):
+    client.config.expected_major = 21
+    with pytest.raises(ConfigurationError, match="Ceph 21"):
+        rbd.list_(client, pool_name="rbd", namespace="tenant")
+    client.request.assert_not_called()

@@ -128,6 +128,8 @@ def gateway_refresh_network(
     nvmeof.confirmed(confirm, "Refreshing NVMe-oF gateway network listeners")
     if nqn:
         nqn = nvmeof.nqn(nqn)
+    elif getattr(getattr(client, "config", None), "expected_major", None) == 21:
+        raise ConfigurationError("Ceph 21 requires nqn for gateway network refresh.")
     elif not isinstance(nqn, str):
         raise ConfigurationError("nqn must be a string.")
     data = {"nqn": nqn}

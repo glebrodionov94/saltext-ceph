@@ -93,7 +93,7 @@ def test_instant_query_uses_current_ceph_route(client):
 
 
 def test_silences_get_and_create(client):
-    prometheus.silences(client, {"filter": "createdBy=gitops"})
+    prometheus.silences(client, {"filter": "createdBy=salt"})
     assert client.request.call_args.args[:2] == ("GET", "/api/prometheus/silences")
     client.reset_mock()
     silence = {"matchers": [], "comment": "maintenance"}
