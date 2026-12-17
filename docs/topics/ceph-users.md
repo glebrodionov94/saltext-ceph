@@ -8,6 +8,7 @@ accounts belong to a different controller.
 
 ```bash
 salt-call --local ceph_users.list
+salt-call --local ceph_users.get_many '["client.backup","client.compute"]'
 salt-call --local ceph_users.get client.backup
 salt-call --local ceph_users.create client.backup \
   '[{"entity":"mon","cap":"allow r"},{"entity":"osd","cap":"allow rw pool=backups"}]'
@@ -19,8 +20,10 @@ salt-call --local ceph_users.delete client.backup confirm=true
 Every function accepts `profile`, defaulting to `default`, and returns the common
 `status`, `data`, and `headers` envelope. `get` uses the collection endpoint because
 the controller has no endpoint for retrieving one entity; an absent entity returns
-`data: null`. Dashboard masks keys in collection responses, and the extension
-applies its own redaction as a second boundary.
+`data: null`. Both `key` and `pending_key` are masked locally. To inspect multiple
+entities, use `get_many`. It performs one collection read and keeps only matching
+rows. Its result maps requested names to entities or `null`. It does not cache
+key material between calls.
 
 `create` and `update` require a non-empty list of objects with exactly `entity`
 and `cap`. Capability service names must be unique. `update` replaces the complete

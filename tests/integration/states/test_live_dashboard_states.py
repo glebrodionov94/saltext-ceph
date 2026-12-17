@@ -75,7 +75,7 @@ def _bind_role_state(monkeypatch, live_client, *, test):
     opts = {"test": test}
     monkeypatch.setattr(role_state, "__opts__", opts, raising=False)
     salt_functions = {
-        "ceph_role.list": role_execution.list_,
+        "ceph_role.get": role_execution.get,
         "ceph_role.create": role_execution.create,
         "ceph_role.update": role_execution.update,
         "ceph_role.delete": role_execution.delete,
@@ -99,7 +99,7 @@ def _bind_dashboard_user_state(monkeypatch, live_client, *, test):
         dashboard_user_state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": dashboard_user_execution.list_,
+            "ceph_dashboard_user.get": dashboard_user_execution.get,
             "ceph_dashboard_user.create": dashboard_user_execution.create,
             "ceph_dashboard_user.update": dashboard_user_execution.update,
             "ceph_dashboard_user.delete": dashboard_user_execution.delete,

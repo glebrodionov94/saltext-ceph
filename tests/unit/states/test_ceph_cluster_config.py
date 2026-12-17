@@ -30,8 +30,8 @@ def test_managed_is_idempotent_and_preserves_unmanaged_sections(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_cluster_config.list": Mock(
-                return_value=envelope([item({"mon": "0/3", "osd": "0/5"})])
+            "ceph_cluster_config.get": Mock(
+                return_value=envelope(item({"mon": "0/3", "osd": "0/5"}))
             ),
             "ceph_cluster_config.set": set_,
         },
@@ -49,7 +49,7 @@ def test_managed_plans_in_test_mode(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_cluster_config.list": Mock(return_value=envelope([item({"mon": "0/3"})])),
+            "ceph_cluster_config.get": Mock(return_value=envelope(item({"mon": "0/3"}))),
             "ceph_cluster_config.set": set_,
         },
     )
@@ -60,10 +60,10 @@ def test_managed_plans_in_test_mode(monkeypatch):
 
 
 def test_managed_updates_waits_and_verifies(monkeypatch):
-    list_ = Mock(
+    get = Mock(
         side_effect=[
-            envelope([item({"mon": "0/3"})]),
-            envelope([item({"mon": "1/5"})]),
+            envelope(item({"mon": "0/3"})),
+            envelope(item({"mon": "1/5"})),
         ]
     )
     set_ = Mock(
@@ -77,7 +77,7 @@ def test_managed_updates_waits_and_verifies(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_cluster_config.list": list_,
+            "ceph_cluster_config.get": get,
             "ceph_cluster_config.set": set_,
             "ceph_task.wait": wait,
         },
@@ -94,17 +94,17 @@ def test_managed_updates_waits_and_verifies(monkeypatch):
 
 
 def test_replace_removes_undeclared_sections(monkeypatch):
-    list_ = Mock(
+    get = Mock(
         side_effect=[
-            envelope([item({"mon": "0/3", "osd": "0/5"})]),
-            envelope([item({"mon": "0/3"})]),
+            envelope(item({"mon": "0/3", "osd": "0/5"})),
+            envelope(item({"mon": "0/3"})),
         ]
     )
     set_ = Mock(return_value=envelope(status=201))
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_cluster_config.list": list_, "ceph_cluster_config.set": set_},
+        {"ceph_cluster_config.get": get, "ceph_cluster_config.set": set_},
     )
     result = state.managed("debug_ms", [{"section": "mon", "value": "0/3"}], replace=True)
     assert result["result"] is True
@@ -112,12 +112,12 @@ def test_replace_removes_undeclared_sections(monkeypatch):
 
 
 def test_null_value_removes_managed_section(monkeypatch):
-    list_ = Mock(side_effect=[envelope([item({"mon": "0/3"})]), envelope([item({})])])
+    get = Mock(side_effect=[envelope(item({"mon": "0/3"})), envelope(item({}))])
     set_ = Mock(return_value=envelope(status=201))
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_cluster_config.list": list_, "ceph_cluster_config.set": set_},
+        {"ceph_cluster_config.get": get, "ceph_cluster_config.set": set_},
     )
     result = state.managed("debug_ms", [{"section": "mon", "value": None}])
     assert result["result"] is True
@@ -125,12 +125,12 @@ def test_null_value_removes_managed_section(monkeypatch):
 
 
 def test_absent_removes_one_section_and_verifies(monkeypatch):
-    list_ = Mock(side_effect=[envelope([item({"mon": "0/3"})]), envelope([item({})])])
+    get = Mock(side_effect=[envelope(item({"mon": "0/3"})), envelope(item({}))])
     remove = Mock(return_value=envelope(status=204))
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_cluster_config.list": list_, "ceph_cluster_config.remove": remove},
+        {"ceph_cluster_config.get": get, "ceph_cluster_config.remove": remove},
     )
     result = state.absent("debug_ms", "mon")
     assert result["result"] is True
@@ -143,7 +143,7 @@ def test_absent_is_idempotent(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_cluster_config.list": Mock(return_value=envelope([item({})])),
+            "ceph_cluster_config.get": Mock(return_value=envelope(item({}))),
             "ceph_cluster_config.remove": remove,
         },
     )
@@ -152,12 +152,12 @@ def test_absent_is_idempotent(monkeypatch):
 
 
 def test_failed_verification_returns_false(monkeypatch):
-    list_ = Mock(return_value=envelope([item({"mon": "0/3"})]))
+    get = Mock(return_value=envelope(item({"mon": "0/3"})))
     monkeypatch.setattr(
         state,
         "__salt__",
         {
-            "ceph_cluster_config.list": list_,
+            "ceph_cluster_config.get": get,
             "ceph_cluster_config.set": Mock(return_value=envelope(status=201)),
         },
     )
@@ -167,7 +167,15 @@ def test_failed_verification_returns_false(monkeypatch):
 
 
 def test_invalid_declaration_fails_before_read(monkeypatch):
-    list_ = Mock()
-    monkeypatch.setattr(state, "__salt__", {"ceph_cluster_config.list": list_})
+    get = Mock()
+    monkeypatch.setattr(state, "__salt__", {"ceph_cluster_config.get": get})
     assert state.managed("bad?name", [{"section": "mon", "value": 1}])["result"] is False
-    list_.assert_not_called()
+    get.assert_not_called()
+
+
+def test_unexpected_option_is_never_treated_as_missing(monkeypatch):
+    get = Mock(return_value=envelope({"name": "other"}))
+    monkeypatch.setattr(state, "__salt__", {"ceph_cluster_config.get": get})
+    result = state.managed("debug_ms", [{"section": "mon", "value": "1/5"}])
+    assert result["result"] is False
+    get.assert_called_once_with("debug_ms", profile="default")

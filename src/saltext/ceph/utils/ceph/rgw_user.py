@@ -1,6 +1,7 @@
 """Public Ceph Dashboard RGW user controller operations."""
 
 from saltext.ceph.utils.ceph import rgw_common as common
+from saltext.ceph.utils.ceph.client import APIResponse
 from saltext.ceph.utils.ceph.errors import ConfigurationError
 from saltext.ceph.utils.ceph.errors import ProtocolError
 
@@ -89,6 +90,22 @@ def get_user(client, uid, daemon_name=None, stats=True, include_secrets=False):
     return common.safe_response(
         response, "RGW user", shape="mapping", include_secrets=include_secrets
     )
+
+
+def get_many(client, uids, daemon_name=None):
+    """Read selected canonical IDs in order, never using the detailed collection."""
+    if not isinstance(uids, list) or not 1 <= len(uids) <= 50:
+        raise ConfigurationError("uids must be a list of 1 to 50 user IDs.")
+    uids = [common.name(uid, "uid") for uid in uids]
+    if len(set(uids)) != len(uids) or any("/" in uid for uid in uids):
+        raise ConfigurationError("Use unique RGW IDs in uid or tenant$uid form.")
+    users = []
+    for uid in uids:
+        item = get_user(client, uid, daemon_name=daemon_name, stats=False).data
+        if (item.get("full_user_id") or item.get("uid")) != uid:
+            raise ProtocolError("RGW returned a different user.")
+        users.append(item)
+    return APIResponse(200, users)
 
 
 def get_emails(client, daemon_name=None):

@@ -18,6 +18,14 @@ to page a large result. Supported sort fields are `service_name`,
 `status.running`, `status.last_refreshed`, and `status.size`, optionally prefixed
 with `+` or `-`. All other service endpoints use API version `1.0`.
 
+Service states request `service_name` with `limit=2` so they can reject ambiguous
+matches. The cephadm backend filters names before building descriptions.
+Both list and detail include the full spec. Each may trigger separate
+certificate lookups. The state uses a single filtered read and repeats it
+only during convergence checks. For large inventories sort by `+service_name`.
+The Umbrella paginator accepts `status.last_refreshed` but the status object
+actually contains `last_refresh`, so that sort is unreliable.
+
 Create and update accept `service_spec` as a mapping, never as a pre-serialized
 JSON or YAML string:
 

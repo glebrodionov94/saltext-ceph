@@ -225,8 +225,106 @@ def list_(client, pool_name=None, namespace=None, offset=0, limit=5, search="", 
     return APIResponse(response.status, result, response.headers)
 
 
+def _total(response):
+    value = response.headers.get("x-total-count")
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,19}", value):
+        raise ProtocolError("Ceph RBD requires a valid X-Total-Count header.")
+    return int(value)
+
+
+def count(client, pool_name):
+    """Count cached image references in one pool without opening each image."""
+    params = {"pool_name": _name(pool_name, "pool_name"), "offset": 0, "limit": 0}
+    response = client.request("GET", IMAGE_PATH, api_version=LIST_API_VERSION, params=params)
+    if response.data != []:
+        raise ProtocolError("Ceph RBD did not honor the zero-length count request.")
+    return APIResponse(response.status, _total(response), response.headers)
+
+
+def _summary(image, pool_name):
+    name = image.get("name")
+    namespace = image.get("namespace")
+    if (
+        image.get("pool_name") != pool_name
+        or not isinstance(name, str)
+        or not name
+        or (namespace is not None and not isinstance(namespace, str))
+    ):
+        raise ProtocolError("Ceph RBD returned an invalid image identity.")
+    return {
+        "pool_name": pool_name,
+        "namespace": namespace or "",
+        "name": name,
+        "id": image.get("id"),
+        "size": image.get("size"),
+        "removing": image.get("source") == "REMOVING",
+    }
+
+
+def page(client, pool_name, offset=0, limit=5, search="", expected_total=None):
+    """Return one compact page. Ceph slices references before opening images."""
+    pool_name = _name(pool_name, "pool_name")
+    if _integer(limit, "limit") > 100:
+        raise ConfigurationError("The maximum RBD page size is 100.")
+    if expected_total is not None:
+        _integer(expected_total, "expected_total", allow_zero=True)
+    response = list_(
+        client, pool_name=pool_name, offset=offset, limit=limit, search=search, sort="+name"
+    )
+    total = _total(response)
+    if expected_total is not None and total != expected_total:
+        raise ProtocolError("Ceph RBD reference count changed during pagination.")
+    if len(response.data) > 1 or any(row["pool_name"] != pool_name for row in response.data):
+        raise ProtocolError("Ceph RBD page returned unexpected pool groups.")
+    rows = response.data[0]["value"] if response.data else []
+    slots = max(0, min(limit, total - offset))
+    if len(rows) > slots:
+        raise ProtocolError("Ceph RBD page exceeds its reference window.")
+    images = []
+    seen = {}
+    for row in rows:
+        item = _summary(row, pool_name)
+        if images and item["name"] < images[-1]["name"]:
+            raise ProtocolError("Ceph RBD returned an unordered page.")
+        key = (item["namespace"], item["name"])
+        if key in seen:
+            if not search or seen[key] != item:
+                raise ProtocolError("Ceph RBD returned duplicate or conflicting image identities.")
+            # ListPaginator appends once per matching field, prior to slicing.
+            continue
+        seen[key] = item
+        images.append(item)
+    data = {
+        "images": images,
+        "total_slots": total,
+        "skipped_slots": slots - len(rows),
+        "duplicate_slots": len(rows) - len(images),
+        "next_offset": offset + limit if offset + limit < total else None,
+    }
+    return APIResponse(response.status, data, response.headers)
+
+
+def get_many(client, image_specs):
+    """Read up to 50 exact names sequentially with usage disabled, without a list."""
+    if not isinstance(image_specs, list) or not 1 <= len(image_specs) <= 50:
+        raise ConfigurationError("image_specs must be a list of 1 to 50 image names.")
+    specs = [validate_image_spec(spec) for spec in image_specs]
+    if len(set(specs)) != len(specs):
+        raise ConfigurationError("image_specs must not contain duplicates.")
+    images = []
+    for spec in specs:
+        pool, *ns, name = spec.split("/")
+        item = _summary(get(client, spec, omit_usage=True).data, pool)
+        if item["name"] != name or item["namespace"] != (ns[0] if ns else ""):
+            raise ProtocolError("Ceph RBD returned a different image.")
+        images.append(item)
+    return APIResponse(200, images)
+
+
 def get(client, image_spec, omit_usage=False):
-    """Return one image; ``omit_usage`` is supported by current Ceph main."""
+    """Read an image. States pass None to select the pinned Ceph 21 fast path."""
+    if omit_usage is None:
+        omit_usage = getattr(getattr(client, "config", None), "expected_major", None) == 21
     _boolean(omit_usage, "omit_usage")
     kwargs = {"params": {"omit_usage": True}} if omit_usage else {}
     response = client.request("GET", _spec_path(image_spec), api_version=API_VERSION, **kwargs)

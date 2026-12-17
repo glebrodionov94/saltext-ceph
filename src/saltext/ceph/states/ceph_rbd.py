@@ -174,8 +174,8 @@ def _desired_image(
     return desired
 
 
-def _image(image_spec, profile, omit_usage=False):
-    if not isinstance(omit_usage, bool):
+def _image(image_spec, profile, omit_usage=None):
+    if omit_usage is not None and not isinstance(omit_usage, bool):
         raise ConfigurationError("omit_usage must be a boolean.")
     try:
         item = reconcile.data(
@@ -343,13 +343,12 @@ def image_present(
     profile="default",
     task_timeout=300.0,
     task_interval=2.0,
-    omit_usage=False,
+    omit_usage=None,
 ):
     """Ensure an RBD image has the complete declared, observable fields.
 
-    Set ``omit_usage=True`` to skip the potentially expensive image-usage scan
-    on Ceph releases that support it. The default leaves the query parameter
-    absent for compatibility with Reef.
+    Usage scans are skipped on profiles pinned to Ceph 21. Set ``omit_usage``
+    explicitly to override that choice on both initial and verification reads.
     """
     ret = reconcile.state_result(name)
     try:
@@ -430,12 +429,12 @@ def image_absent(
     profile="default",
     task_timeout=300.0,
     task_interval=2.0,
-    omit_usage=False,
+    omit_usage=None,
 ):
     """Ensure an RBD image is absent; permanent deletion requires confirmation.
 
-    Set ``omit_usage=True`` to skip usage collection on supported Ceph releases.
-    It remains disabled by default because Reef does not accept that query.
+    Usage scans are skipped on profiles pinned to Ceph 21. Set ``omit_usage``
+    explicitly to override that choice on both initial and verification reads.
     """
     ret = reconcile.state_result(name)
     try:
@@ -594,13 +593,12 @@ def snapshot_present(
     profile="default",
     task_timeout=300.0,
     task_interval=2.0,
-    omit_usage=False,
+    omit_usage=None,
 ):
     """Ensure an image snapshot exists and optionally manage protection.
 
-    Snapshots are read through their parent image. Set ``omit_usage=True`` to
-    avoid its usage scan on supported releases; the Reef-compatible default
-    leaves the query parameter absent.
+    Usage scans are skipped on profiles pinned to Ceph 21. Set ``omit_usage``
+    explicitly to override that choice on both initial and verification reads.
     """
     ret = reconcile.state_result(name)
     try:
@@ -671,12 +669,12 @@ def snapshot_absent(
     profile="default",
     task_timeout=300.0,
     task_interval=2.0,
-    omit_usage=False,
+    omit_usage=None,
 ):
     """Ensure an image snapshot is absent; deletion requires confirmation.
 
-    Set ``omit_usage=True`` to skip parent-image usage collection on supported
-    Ceph releases. The default remains compatible with Reef.
+    Usage scans are skipped on profiles pinned to Ceph 21. Set ``omit_usage``
+    explicitly to override that choice on both initial and verification reads.
     """
     ret = reconcile.state_result(name)
     try:

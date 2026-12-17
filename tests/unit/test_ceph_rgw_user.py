@@ -433,3 +433,40 @@ def test_policy_detach_requires_confirmation(client):
             account_policies={"detach": ["arn:aws:iam::aws:policy/ReadOnlyAccess"]},
         )
     client.request.assert_not_called()
+
+
+def test_selected_user_batch_skips_detailed_list_and_redacts(client):
+    client.request.side_effect = [
+        APIResponse(200, {"uid": "a", "keys": [{"secret_key": "sensitive"}]}),
+        APIResponse(200, {"full_user_id": "tenant$b"}),
+    ]
+    result = rgw_user.get_many(client, ["a", "tenant$b"], daemon_name="rgw.a")
+    assert len(result.data) == 2
+    assert "sensitive" not in repr(result.data)
+    assert [call.args[1] for call in client.request.call_args_list] == [
+        "/api/rgw/user/a",
+        "/api/rgw/user/tenant%24b",
+    ]
+    for call in client.request.call_args_list:
+        assert call.kwargs["params"] == {"stats": False, "daemon_name": "rgw.a"}
+
+
+def test_selected_user_batch_rejects_wrong_identity(client):
+    for ids in ([], ["bob", "bob"], ["tenant/bob"], ["bob"] * 51):
+        with pytest.raises(ConfigurationError):
+            rgw_user.get_many(client, ids)
+    client.request.assert_not_called()
+    client.request.return_value = APIResponse(200, {"full_user_id": "tenant$bob"})
+    with pytest.raises(ProtocolError):
+        rgw_user.get_many(client, ["bob"])
+
+
+def test_redaction_visits_all_siblings_without_changing_original_response(client):
+    raw = {"uid": "a", "keys": [{"access_key": "one"}, {"secret_key": "two"}]}
+    client.request.return_value = APIResponse(200, raw)
+    safe = rgw_user.get_user(client, "a").data
+    assert safe["redacted"] is True
+    assert safe["keys"] == [{"access_key": "***********"}, {"secret_key": "***********"}]
+    original = rgw_user.get_user(client, "a", include_secrets=True).data
+    original["keys"].clear()
+    assert raw["keys"] == [{"access_key": "one"}, {"secret_key": "two"}]

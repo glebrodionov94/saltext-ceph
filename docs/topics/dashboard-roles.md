@@ -59,7 +59,7 @@ backup-manager-role:
 `ceph_role.absent` is idempotent and requires `confirm: true` for a live delete.
 Built-in roles are protected from both updates and deletes. Both functions support
 Salt test mode, wait for a Dashboard task when a mutation returns HTTP 202, and
-verify the final resource with a fresh list read.
+verify the final resource with a fresh read by role name.
 
 ## Source compatibility
 

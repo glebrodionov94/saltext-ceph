@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.ceph.states import ceph_dashboard_user as state
+from saltext.ceph.utils.ceph.errors import APIError
 
 
 def envelope(data=None, status=200):
@@ -52,7 +53,7 @@ def test_virtual_requires_execution_functions(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": Mock(),
+            "ceph_dashboard_user.get": Mock(),
             "ceph_dashboard_user.create": Mock(),
             "ceph_dashboard_user.update": Mock(),
             "ceph_dashboard_user.delete": Mock(),
@@ -68,7 +69,7 @@ def test_present_noop_whitelists_public_fields_and_redacts_server_regression(mon
         state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": Mock(return_value=envelope([current])),
+            "ceph_dashboard_user.get": Mock(return_value=envelope(current)),
             "ceph_dashboard_user.update": update,
         },
     )
@@ -89,7 +90,7 @@ def test_present_plans_create_and_never_emits_password_or_source(tmp_path, monke
         state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": Mock(return_value=envelope([])),
+            "ceph_dashboard_user.get": Mock(side_effect=APIError(404)),
             "ceph_dashboard_user.create": create,
         },
     )
@@ -112,7 +113,7 @@ def test_present_creates_from_source_waits_and_verifies(tmp_path, monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": Mock(side_effect=[envelope([]), envelope([resource()])]),
+            "ceph_dashboard_user.get": Mock(side_effect=[APIError(404), envelope(resource())]),
             "ceph_dashboard_user.create": create,
             "ceph_task.wait": wait,
         },
@@ -143,9 +144,7 @@ def test_existing_user_update_never_rotates_unverifiable_password(tmp_path, monk
         state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": Mock(
-                side_effect=[envelope([before]), envelope([resource()])]
-            ),
+            "ceph_dashboard_user.get": Mock(side_effect=[envelope(before), envelope(resource())]),
             "ceph_dashboard_user.update": update,
         },
     )
@@ -160,7 +159,7 @@ def test_existing_user_does_not_require_create_only_source_to_remain(tmp_path, m
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_dashboard_user.list": Mock(return_value=envelope([resource()]))},
+        {"ceph_dashboard_user.get": Mock(return_value=envelope(resource()))},
     )
     result = state.present("operator", **declaration(str(missing)))
     assert result["result"] is True
@@ -170,13 +169,13 @@ def test_existing_user_does_not_require_create_only_source_to_remain(tmp_path, m
 def test_invalid_password_source_fails_without_path_or_content(monkeypatch, tmp_path):
     source = tmp_path / "missing-sensitive-file"
     monkeypatch.setattr(state, "__opts__", {"test": True})
-    read = Mock(return_value=envelope([]))
-    monkeypatch.setattr(state, "__salt__", {"ceph_dashboard_user.list": read})
+    read = Mock(side_effect=APIError(404))
+    monkeypatch.setattr(state, "__salt__", {"ceph_dashboard_user.get": read})
     result = state.present("operator", **declaration(str(source)))
     assert result["result"] is False
     assert str(source) not in result["comment"]
     assert not result["changes"]
-    read.assert_called_once_with(profile="default")
+    read.assert_called_once_with("operator", profile="default")
 
 
 def test_absent_test_mode_plans_without_confirmation_and_redacts(monkeypatch):
@@ -187,7 +186,7 @@ def test_absent_test_mode_plans_without_confirmation_and_redacts(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": Mock(return_value=envelope([current])),
+            "ceph_dashboard_user.get": Mock(return_value=envelope(current)),
             "ceph_dashboard_user.delete": delete,
         },
     )
@@ -199,11 +198,11 @@ def test_absent_test_mode_plans_without_confirmation_and_redacts(monkeypatch):
 
 def test_absent_requires_confirmation_then_deletes_and_post_reads(monkeypatch):
     delete = Mock(return_value=envelope(status=204))
-    list_ = Mock(side_effect=[envelope([resource()]), envelope([resource()]), envelope([])])
+    get = Mock(side_effect=[envelope(resource()), envelope(resource()), APIError(404)])
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_dashboard_user.list": list_, "ceph_dashboard_user.delete": delete},
+        {"ceph_dashboard_user.get": get, "ceph_dashboard_user.delete": delete},
     )
     assert state.absent("operator")["result"] is False
     delete.assert_not_called()
@@ -219,7 +218,7 @@ def test_failed_post_read_is_reported_without_password_data(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_dashboard_user.list": Mock(side_effect=[envelope([before]), envelope([after])]),
+            "ceph_dashboard_user.get": Mock(side_effect=[envelope(before), envelope(after)]),
             "ceph_dashboard_user.update": Mock(return_value=envelope(status=200)),
         },
     )

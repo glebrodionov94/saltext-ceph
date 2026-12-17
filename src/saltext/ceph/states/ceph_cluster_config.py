@@ -16,7 +16,7 @@ _ERRORS = (CephError, CommandExecutionError, SaltInvocationError)
 
 def __virtual__():
     required = {
-        "ceph_cluster_config.list",
+        "ceph_cluster_config.get",
         "ceph_cluster_config.set",
         "ceph_cluster_config.remove",
     }
@@ -27,9 +27,7 @@ def __virtual__():
 
 
 def _section_values(item):
-    if item is None:
-        return {}
-    if not isinstance(item, Mapping) or not isinstance(item.get("value", []), list):
+    if not isinstance(item.get("value", []), list):
         raise ProtocolError("Ceph configuration read returned an unexpected response shape.")
     result = {}
     for entry in item.get("value", []):
@@ -40,15 +38,13 @@ def _section_values(item):
 
 
 def _current(name, profile):
-    items = reconcile.data(
-        __salt__["ceph_cluster_config.list"](profile=profile),
-        "Ceph configuration list",
-        expected=list,
+    item = reconcile.data(
+        __salt__["ceph_cluster_config.get"](name, profile=profile),
+        "Ceph configuration option",
+        expected=Mapping,
     )
-    item = next(
-        (entry for entry in items if isinstance(entry, Mapping) and entry.get("name") == name),
-        None,
-    )
+    if item.get("name") != name:
+        raise ProtocolError("Ceph configuration read returned a different option.")
     return _section_values(item)
 
 

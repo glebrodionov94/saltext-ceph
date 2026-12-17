@@ -23,6 +23,12 @@ results. Avoid detailed inventory on large installations. Use `get_user` with
 and remains compatible with Reef. Current Ceph also adds `account_id`, `account_root_user`, and structured
 `account_policies` to create/update. These values are sent only when requested.
 
+For a known set of 1–50 identities, `get_many` reads each user sequentially
+with `stats=false` on a single client. Pass unique canonical IDs. Any HTTP
+error or identity mismatch fails the call. Returned credentials are masked.
+The request asks Dashboard to omit statistics. Downstream RGW work may
+vary with deployed Dashboard query handling.
+
 Tenant-qualified users are identified as `tenant$user` (the state also accepts
 `tenant/user` as an input alias). The public Dashboard user-create endpoint has
 no `tenant` parameter, including in Ceph 20.2.4. `create_user` and
@@ -31,6 +37,7 @@ a write. Existing tenant users can still be listed, read, updated, and removed
 through their full identity.
 
 ```bash
+salt-call --local ceph_rgw_user.get_many '["alice","tenant$bob"]'
 salt-call --local ceph_rgw_user.list_users
 salt-call --local ceph_rgw_user.get_user tenant\$alice
 salt-call --local ceph_rgw_user.create_user alice Alice generate_key=false

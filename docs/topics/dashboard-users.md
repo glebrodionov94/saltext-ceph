@@ -86,7 +86,7 @@ The password value and its source path never appear in state comments or changes
 Unexpected password or token fields in a mocked or regressed server response are
 also discarded by the state's public-field projection. `ceph_dashboard_user.absent`
 requires `confirm: true` for a live delete. Both functions support test mode, HTTP
-202 task waiting, and a final list read.
+202 task waiting, and a final read by username.
 
 ## Source compatibility
 

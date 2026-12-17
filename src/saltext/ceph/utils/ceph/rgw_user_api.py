@@ -32,6 +32,11 @@ def list_users(
     )
 
 
+def get_many(opts, pillar, context, uids, daemon_name=None, profile="default"):
+    """Read selected RGW users without statistics or secret keys."""
+    return _call(rgw_user.get_many, opts, pillar, context, profile, uids, daemon_name)
+
+
 def get_user(
     opts,
     pillar,

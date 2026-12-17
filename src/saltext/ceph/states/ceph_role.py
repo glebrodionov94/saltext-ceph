@@ -17,7 +17,7 @@ _ERRORS = (CephError, CommandExecutionError, SaltInvocationError)
 
 def __virtual__():
     required = {
-        "ceph_role.list",
+        "ceph_role.get",
         "ceph_role.create",
         "ceph_role.update",
         "ceph_role.delete",
@@ -53,13 +53,13 @@ def _view(item):
         or not required.issubset(item)
         or not isinstance(item.get("system"), bool)
     ):
-        raise ProtocolError("Ceph Dashboard role list returned an unexpected response shape.")
+        raise ProtocolError("Ceph Dashboard role read returned an unexpected response shape.")
     try:
         name = role.validate_name(item.get("name"))
         description = role.validate_description(item.get("description"))
     except ConfigurationError as exc:
         raise ProtocolError(
-            "Ceph Dashboard role list returned an unexpected response shape."
+            "Ceph Dashboard role read returned an unexpected response shape."
         ) from exc
     return {
         "name": name,
@@ -70,16 +70,19 @@ def _view(item):
 
 
 def _current(name, profile):
-    items = reconcile.data(
-        __salt__["ceph_role.list"](profile=profile),
-        "Ceph Dashboard role list",
-        expected=list,
-    )
-    item = next(
-        (entry for entry in items if isinstance(entry, Mapping) and entry.get("name") == name),
-        None,
-    )
-    return None if item is None else _view(item)
+    try:
+        item = reconcile.data(
+            __salt__["ceph_role.get"](name, profile=profile),
+            "Ceph Dashboard role read",
+            expected=Mapping,
+        )
+    except (CephError, CommandExecutionError) as exc:
+        if reconcile.is_not_found(exc):
+            return None
+        raise
+    if item.get("name") != name:
+        raise ProtocolError("Ceph Dashboard role returned a different identity.")
+    return _view(item)
 
 
 def _managed_view(current):

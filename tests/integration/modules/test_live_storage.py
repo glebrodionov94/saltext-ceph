@@ -110,6 +110,22 @@ def test_live_optional_rbd_defaults(live_client, operation, expected_type):
     response_data(operation(live_client), expected_type)
 
 
+@pytest.mark.ceph_live_feature("rbd")
+def test_live_rbd_bounded_inventory(live_client, live_pools):
+    for entry in live_pools:
+        if "rbd" in (entry.get("application_metadata") or []):
+            name = entry["pool_name"]
+            break
+    else:
+        pytest.skip("the cluster has no RBD pool")
+    assert response_data(rbd.count(live_client, name), int) >= 0
+    page = response_data(rbd.page(live_client, name, limit=1), Mapping)
+    assert page["next_offset"] in (None, 1)
+    assert len(page["images"]) <= 1
+    for image in page["images"]:
+        assert image["pool_name"] == name
+
+
 def test_salt_loader_executes_a_live_storage_module(live_client, monkeypatch, tmp_path):
     functions = load_execution_modules(tmp_path, monkeypatch, live_client)
     result = functions["ceph_osd.list"]()

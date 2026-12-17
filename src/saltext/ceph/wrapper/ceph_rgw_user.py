@@ -19,6 +19,11 @@ def list_users(daemon_name=None, detailed=False, include_secrets=False, profile=
     return _invoke(rgw_user_api.list_users, daemon_name, detailed, include_secrets, profile)
 
 
+def get_many(uids, daemon_name=None, profile="default"):
+    """Read selected RGW users. CLI Example: ``salt-call --local ceph_rgw_user.get_many '["a"]'``"""
+    return _invoke(rgw_user_api.get_many, uids, daemon_name, profile)
+
+
 def get_user(uid, daemon_name=None, stats=True, include_secrets=False, profile="default"):
     """Return one RGW user."""
     return _invoke(rgw_user_api.get_user, uid, daemon_name, stats, include_secrets, profile)

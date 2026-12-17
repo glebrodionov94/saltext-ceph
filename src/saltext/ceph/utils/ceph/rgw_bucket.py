@@ -1,9 +1,11 @@
 """Public Ceph Dashboard RGW bucket controller operations."""
 
-import json
+import re
+import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 
 from saltext.ceph.utils.ceph import rgw_common as common
+from saltext.ceph.utils.ceph import rgw_state
 from saltext.ceph.utils.ceph.errors import ConfigurationError
 from saltext.ceph.utils.ceph.errors import ProtocolError
 
@@ -82,6 +84,109 @@ def _json_text(value, label):
     return common.optional_text(value, label, max_length=1024 * 1024)
 
 
+def _policy_text(value):
+    """The Dashboard forwards this field as the raw S3 PUT body."""
+    if value is None:
+        return None
+    text = rgw_state.json_text(value, "bucket_policy", mapping_only=True, non_empty=True)
+    return _json_text(text, "bucket_policy")
+
+
+def _tags_text(value):
+    """Use S3 Tagging XML. Dashboard silently ignores JSON sent as tags."""
+    if value is None:
+        return None
+    if isinstance(value, str) and value.lstrip().startswith("<"):
+        text = _json_text(value, "tags")
+        if "<!" in text:
+            raise ConfigurationError("Unsupported XML declaration in tags.")
+        try:
+            root = ET.fromstring(text)
+        except ET.ParseError:
+            raise ConfigurationError("Invalid tags XML.") from None
+        if root.tag.split("}")[-1] != "Tagging" or root.find("{*}TagSet") is None:
+            raise ConfigurationError("Expected a Tagging document with a TagSet.")
+        return text
+    tags = rgw_state.json_value(value, "tags")
+    if isinstance(tags, Mapping):
+        tags = [{"Key": key, "Value": item} for key, item in tags.items()]
+    if not isinstance(tags, list):
+        raise ConfigurationError("tags must be a mapping, Key/Value list or Tagging XML.")
+    root = ET.Element("Tagging")
+    tag_set = ET.SubElement(root, "TagSet")
+    keys = set()
+    for tag in tags:
+        if not isinstance(tag, Mapping) or set(tag) != {"Key", "Value"}:
+            raise ConfigurationError("Each tag must contain Key and Value.")
+        key = common.name(tag["Key"], "tag key")
+        if key in keys or not isinstance(tag["Value"], str):
+            raise ConfigurationError("Use unique tag keys and string values.")
+        keys.add(key)
+        node = ET.SubElement(tag_set, "Tag")
+        ET.SubElement(node, "Key").text = key
+        ET.SubElement(node, "Value").text = tag["Value"]
+    return _json_text(ET.tostring(root, encoding="unicode"), "tags")
+
+
+def _lifecycle_text(value):
+    """Prevent Umbrella's notification Filter converter from losing lifecycle fields."""
+    if value is None:
+        return None
+    if isinstance(value, str) and value.lstrip().startswith("<"):
+        return _json_text(value, "lifecycle")
+    document = rgw_state.json_value(value, "lifecycle", mapping_only=True)
+    if not document:
+        return "{}"
+
+    def append(parent, fields):
+        for key, member in fields.items():
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", key):
+                raise ConfigurationError("Unsupported lifecycle XML field.")
+            for item in member if isinstance(member, list) else [member]:
+                node = ET.SubElement(parent, "Rule" if key == "Rules" else key)
+                if isinstance(item, Mapping):
+                    append(node, item)
+                elif isinstance(item, list):
+                    raise ConfigurationError("Nested lifecycle arrays are unsupported.")
+                elif item is not None:
+                    node.text = str(item).lower() if isinstance(item, bool) else str(item)
+
+    root = ET.Element("LifecycleConfiguration")
+    content = document.get("LifecycleConfiguration", document)
+    if not isinstance(content, Mapping) or not content:
+        raise ConfigurationError("Invalid lifecycle configuration.")
+    append(root, content)
+    return _json_text(
+        ET.tostring(root, encoding="unicode", short_empty_elements=False), "lifecycle"
+    )
+
+
+def _preserve_lock(current, mode, days, years):
+    """RGW re-applies retention on every PUT to a locked bucket."""
+    enabled = current.get("lock_enabled", False)
+    if not isinstance(enabled, bool):
+        raise ProtocolError("Unexpected object lock status.")
+    if not enabled:
+        return mode, days, years
+    if mode is None:
+        mode = current.get("lock_mode")
+        if not isinstance(mode, str) or mode.upper() not in _LOCK_MODES:
+            raise ProtocolError("Cannot preserve the bucket retention mode.")
+        mode = mode.upper()
+    if days is None and years is None:
+        days = current.get("lock_retention_period_days")
+        years = current.get("lock_retention_period_years")
+        days = None if days in (0, "0") else days
+        years = None if years in (0, "0") else years
+    if bool(days) == bool(years):
+        raise ProtocolError("Expected exactly one positive bucket retention period.")
+    if days is not None:
+        days = common.positive(days, "lock_retention_period_days")
+    if years is not None:
+        years = common.positive(years, "lock_retention_period_years")
+    return mode, days, years
+
+
 def _daemon(value):
     return common.optional_text(value, "daemon_name")
 
@@ -125,6 +230,11 @@ def _list_response(response, stats):
 def list_buckets(client, stats=False, daemon_name=None, uid=None):
     """List RGW buckets through the controller's version 1.1 method."""
     stats = common.boolean(stats, "stats")
+    if uid is not None:
+        uid = common.name(uid, "uid")
+        # Umbrella interpolates the decoded filter into the Admin Ops URL.
+        if uid != uid.strip() or any(char in uid for char in "&=#+%?"):
+            raise ConfigurationError("Dashboard cannot safely forward this uid filter.")
     request_params = common.params(
         stats=stats,
         daemon_name=_daemon(daemon_name),
@@ -184,6 +294,8 @@ def create_bucket(
     )
     if retention_days is not None and retention_years is not None:
         raise ConfigurationError("choose only one lock retention period unit.")
+    if lock_enabled and not (retention_days or retention_years):
+        raise ConfigurationError("Object lock requires a positive retention period.")
     data = common.params(
         bucket=common.name(bucket, "bucket"),
         uid=common.name(uid, "uid"),
@@ -196,8 +308,8 @@ def create_bucket(
         encryption_state=encryption_state,
         encryption_type=encryption_type,
         key_id=common.optional_text(key_id, "key_id"),
-        tags=_json_text(tags, "tags"),
-        bucket_policy=_json_text(bucket_policy, "bucket_policy"),
+        tags=_tags_text(tags),
+        bucket_policy=_policy_text(bucket_policy),
         canned_acl=common.optional_text(canned_acl, "canned_acl"),
         replication=replication,
         daemon_name=_daemon(daemon_name),
@@ -238,8 +350,32 @@ def update_bucket(
         encryption_state = common.boolean(encryption_state, "encryption_state")
         if not encryption_state:
             common.confirm(confirm_encryption_disable)
-    if encryption_state is None or lifecycle is None or uid is None:
+    bucket_id = common.name(bucket_id, "bucket_id")
+    bucket_policy = _policy_text(bucket_policy)
+    tags = _tags_text(tags)
+    if lifecycle_requested:
+        lifecycle = _lifecycle_text(lifecycle)
+        if lifecycle == "{}":
+            common.confirm(confirm_lifecycle_delete)
+    if lock_retention_period_days is not None and lock_retention_period_years is not None:
+        raise ConfigurationError("choose only one lock retention period unit.")
+    pinned = getattr(getattr(client, "config", None), "expected_major", None) == 21
+    if (
+        pinned
+        or bucket_policy is not None
+        or encryption_state is None
+        or lifecycle is None
+        or uid is None
+    ):
         current = get_bucket(client, bucket, daemon_name).data
+        current_id = current.get("id") or current.get("bucket_id")
+        if current_id != bucket_id and (pinned or current_id is not None):
+            raise ProtocolError("RGW bucket identity changed or is missing.")
+        if pinned and "lock_enabled" not in current:
+            raise ProtocolError("RGW bucket response omitted object lock status.")
+        lock_mode, lock_retention_period_days, lock_retention_period_years = _preserve_lock(
+            current, lock_mode, lock_retention_period_days, lock_retention_period_years
+        )
         if uid is None:
             owner = current.get("owner")
             if not isinstance(owner, str) or not owner:
@@ -252,15 +388,12 @@ def update_bucket(
             encryption_state = status == "Enabled"
         if lifecycle is None and "lifecycle" in current:
             lifecycle = current["lifecycle"]
-            if isinstance(lifecycle, Mapping):
-                lifecycle = json.dumps(lifecycle, separators=(",", ":"), sort_keys=True)
-            elif lifecycle is not None and not isinstance(lifecycle, str):
+            if lifecycle is not None and not isinstance(lifecycle, (Mapping, str)):
                 raise ProtocolError("RGW bucket response cannot safely preserve lifecycle policy.")
-        elif lifecycle is None and "replication" in current:
+            lifecycle = _lifecycle_text(lifecycle)
+        elif lifecycle is None and (pinned or "replication" in current):
             raise ProtocolError("RGW bucket response omitted its current lifecycle policy.")
     encryption_state = common.boolean(encryption_state, "encryption_state")
-    if lifecycle_requested and isinstance(lifecycle, str) and lifecycle.strip() == "{}":
-        common.confirm(confirm_lifecycle_delete)
     replication = _optional_bool(replication, "replication")
     common.boolean(confirm_replication_disable, "confirm_replication_disable")
     if replication is False:
@@ -291,11 +424,11 @@ def update_bucket(
         lock_mode=lock_mode,
         lock_retention_period_days=retention_days,
         lock_retention_period_years=retention_years,
-        tags=_json_text(tags, "tags"),
-        bucket_policy=_json_text(bucket_policy, "bucket_policy"),
+        tags=tags,
+        bucket_policy=bucket_policy,
         canned_acl=common.optional_text(canned_acl, "canned_acl"),
         replication=replication,
-        lifecycle=_json_text(lifecycle, "lifecycle"),
+        lifecycle=lifecycle,
         daemon_name=_daemon(daemon_name),
     )
     response = client.request(
@@ -408,7 +541,7 @@ def set_lifecycle(
     confirm_delete=False,
 ):
     """Set the current-only bucket lifecycle policy; ``'{}'`` deletes it in Ceph."""
-    lifecycle = _json_text(lifecycle, "lifecycle")
+    lifecycle = _lifecycle_text(lifecycle)
     if lifecycle is None:
         raise ConfigurationError("lifecycle must be bounded text.")
     if lifecycle.strip() == "{}":

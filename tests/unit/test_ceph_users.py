@@ -150,3 +150,21 @@ def test_export_requires_text_response(client):
     client.request.return_value = APIResponse(201, {"key": "private"})
     with pytest.raises(ProtocolError):
         users.export_keyring(client, ["client.backup"])
+
+
+def test_selected_cephx_users_share_one_read_and_mask_pending_keys(client):
+    rows = [{"entity": f"client.user-{i}", "pending_key": "sensitive"} for i in range(10000)]
+    client.request.return_value = APIResponse(200, rows)
+    entities = ["client.user-9999", "client.absent", "client.user-1"]
+    result = users.get_many(client, entities)
+    assert list(result.data) == entities
+    assert result.data["client.absent"] is None
+    assert result.data["client.user-1"]["pending_key"] == "***********"
+    assert rows[1]["pending_key"] == "sensitive"
+    client.request.assert_called_once()
+
+
+def test_duplicate_cephx_entities_fail_closed(client):
+    client.request.return_value = APIResponse(200, [{"entity": "client.test"}] * 2)
+    with pytest.raises(ProtocolError):
+        users.get(client, "client.test")

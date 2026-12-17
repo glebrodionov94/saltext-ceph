@@ -17,7 +17,7 @@ def __virtual__():
 
 
 def list_(profile="default"):
-    """List CephX users; key values are masked by Dashboard.
+    """List CephX users with key material masked by the extension.
 
     CLI Example:
 
@@ -26,6 +26,20 @@ def list_(profile="default"):
         salt-call --local ceph_users.list
     """
     return salt_adapter.invoke(user_api.list_, __opts__, __pillar__, __context__, profile)
+
+
+def get_many(entities, profile="default"):
+    """Read selected CephX users with masked keys.
+
+    CLI Example:
+
+    .. code-block:: bash
+
+        salt-call --local ceph_users.get_many '["client.backup","client.vm"]'
+    """
+    return salt_adapter.invoke(
+        user_api.get_many, __opts__, __pillar__, __context__, entities, profile
+    )
 
 
 def get(user_entity, profile="default"):

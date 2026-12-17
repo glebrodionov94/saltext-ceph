@@ -113,6 +113,9 @@ def list_(
     search = _text(search, "search")
     if not isinstance(sort, str) or not _SORT_PATTERN.fullmatch(sort):
         raise ConfigurationError("sort must select service_name or a supported status field.")
+    # ListPaginator always strips the first character to obtain the sort field.
+    if sort[0] not in "+-":
+        sort = "+" + sort
     params = {
         "offset": offset,
         "limit": limit,

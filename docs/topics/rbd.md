@@ -21,6 +21,43 @@ Umbrella supports `omit_usage=true` on image reads. Its list operation does
 not accept the newer `namespace` filter. Use an exact namespaced image
 specification with `get`. Omit both optional parameters for Reef. All other resource routes use API version `1.0`.
 
+### Large images and sparse pages
+
+```bash
+salt-call --local ceph_rbd.count rbd
+salt-call --local ceph_rbd.page rbd offset=0 limit=5
+salt-call --local ceph_rbd.get_many '["rbd/vm-1","rbd/tenant/vm-1"]'
+```
+
+- `count` selects one pool and requests zero slots. Dashboard still enumerates
+  and sorts image references, but opens no images to compute usage. This
+  returns a reference count across namespaces. A cached or disappearing
+  reference may have no live image.
+- `page` requires one pool, reads 1–100 slots (default 5), and returns
+  `data.images` with name, pool, namespace, ID, size and removal status.
+  The compact projection reduces the Salt return. The manager still computes
+  image details and sends them over HTTP. For a known image, prefer `get`
+  with `omit_usage=true` or `get_many`.
+- `get_many` reads 1–50 unique image specs sequentially. Every request goes
+  straight to the image with `omit_usage=true`. No pool list is loaded.
+  A missing image or mismatched identity fails the read. Use this operation
+  only where Dashboard supports that flag.
+
+Continue with `data.next_offset` until it is `null`. Keep pool, search and
+limit unchanged. Pass the first `data.total_slots` as `expected_total` on
+subsequent calls to detect a changed count. With 11 slots, a page size of 5
+and only two live images in the first window, the next offset is 5. Even an
+empty middle window can have a successor. Inspect `skipped_slots` for
+vanished references. Search can match name, pool and namespace for one image
+and consume several slots. `duplicate_slots` counts repeats within the page.
+Deduplicate across pages by pool, namespace and image identity. A scan is
+not an atomic snapshot. Re-read exact names before acting on them.
+
+Image and snapshot states skip usage scans by default on profiles with
+`expected_major: 21`. Explicit `omit_usage` wins. Other profiles and plain
+`ceph_rbd.get` retain the legacy default. Skipping disk usage leaves
+snapshot, children, metadata and configuration reads in place.
+
 Create accepts byte counts for image size and layout values. Features can be a
 JSON list or a comma-separated string. Configuration and metadata are mappings;
 a null mapping value removes that individual entry during an update.
@@ -80,6 +117,10 @@ salt-call --local ceph_rbd.namespace_list rbd
 salt-call --local ceph_rbd.namespace_create rbd tenant
 salt-call --local ceph_rbd.namespace_delete rbd tenant confirm=true
 ```
+
+Umbrella computes namespace `num_images` using an internal page with the
+default limit of five. Treat it as an occupancy hint. It cannot provide an
+exact large namespace count. The server enforces namespace deletion rules.
 
 Trash purge removes only entries whose deferment has expired. `force=true` on a
 single trash deletion bypasses the deferment period, but Ceph still refuses an

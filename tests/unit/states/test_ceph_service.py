@@ -323,3 +323,20 @@ def test_invalid_spec_fails_before_read(monkeypatch):
     result = state.present("rgw.realm.zone", {"service_type": "rgw", "service_id": "other"})
     assert result["result"] is False
     list_.assert_not_called()
+
+
+def test_service_reads_one_exact_spec_without_extra_certificate_lookup(monkeypatch):
+    listing = Mock(return_value=envelope([resource()]))
+    monkeypatch.setattr(state, "__salt__", {"ceph_service.list": listing})
+    result = state.present("rgw.realm.zone", SPEC)
+    assert result["result"] is True
+    listing.assert_called_once_with(service_name="rgw.realm.zone", limit=2, profile="default")
+
+
+@pytest.mark.parametrize("items", [[resource(), resource()], [{"service_name": "mgr"}], []])
+def test_ambiguous_service_read_never_plans_creation(monkeypatch, items):
+    response = envelope(items)
+    response["headers"]["x-total-count"] = "1"
+    monkeypatch.setattr(state, "__opts__", {"test": True})
+    monkeypatch.setattr(state, "__salt__", {"ceph_service.list": Mock(return_value=response)})
+    assert state.present("rgw.realm.zone", SPEC)["result"] is False

@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from saltext.ceph.states import ceph_role as state
+from saltext.ceph.utils.ceph.errors import APIError
 
 
 def envelope(data=None, status=200):
@@ -38,7 +39,7 @@ def test_virtual_requires_all_execution_functions(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_role.list": Mock(),
+            "ceph_role.get": Mock(),
             "ceph_role.create": Mock(),
             "ceph_role.update": Mock(),
             "ceph_role.delete": Mock(),
@@ -54,7 +55,7 @@ def test_present_is_idempotent_and_permission_order_is_irrelevant(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_role.list": Mock(return_value=envelope([resource()])),
+            "ceph_role.get": Mock(return_value=envelope(resource())),
             "ceph_role.create": create,
             "ceph_role.update": update,
         },
@@ -76,8 +77,8 @@ def test_empty_permission_lists_have_server_canonical_empty_mapping(monkeypatch)
         state,
         "__salt__",
         {
-            "ceph_role.list": Mock(
-                return_value=envelope([resource(description=None, scopes_permissions={})])
+            "ceph_role.get": Mock(
+                return_value=envelope(resource(description=None, scopes_permissions={}))
             ),
             "ceph_role.update": update,
         },
@@ -93,7 +94,7 @@ def test_present_plans_exact_create_without_mutating(monkeypatch):
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_role.list": Mock(return_value=envelope([])), "ceph_role.create": create},
+        {"ceph_role.get": Mock(side_effect=APIError(404)), "ceph_role.create": create},
     )
     result = state.present(
         "backup-manager",
@@ -108,7 +109,7 @@ def test_present_plans_exact_create_without_mutating(monkeypatch):
 
 def test_present_creates_waits_for_202_and_post_reads(monkeypatch):
     after = resource(scopes_permissions={"pool": ["read"]})
-    list_ = Mock(side_effect=[envelope([]), envelope([after])])
+    get = Mock(side_effect=[APIError(404), envelope(after)])
     create = Mock(
         return_value=envelope({"name": "role/create", "metadata": {"name": "backup-manager"}}, 202)
     )
@@ -117,7 +118,7 @@ def test_present_creates_waits_for_202_and_post_reads(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_role.list": list_,
+            "ceph_role.get": get,
             "ceph_role.create": create,
             "ceph_task.wait": wait,
         },
@@ -135,7 +136,7 @@ def test_present_creates_waits_for_202_and_post_reads(monkeypatch):
         profile="default",
     )
     wait.assert_called_once()
-    assert list_.call_count == 2
+    assert get.call_count == 2
 
 
 def test_present_updates_and_reports_only_managed_projection(monkeypatch):
@@ -146,7 +147,7 @@ def test_present_updates_and_reports_only_managed_projection(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_role.list": Mock(side_effect=[envelope([before]), envelope([after])]),
+            "ceph_role.get": Mock(side_effect=[envelope(before), envelope(after)]),
             "ceph_role.update": update,
         },
     )
@@ -167,7 +168,7 @@ def test_system_role_mutation_is_guarded_even_in_test_mode(monkeypatch, operatio
         state,
         "__salt__",
         {
-            "ceph_role.list": Mock(return_value=envelope([built_in])),
+            "ceph_role.get": Mock(return_value=envelope(built_in)),
             "ceph_role.update": mutation,
             "ceph_role.delete": mutation,
         },
@@ -187,7 +188,7 @@ def test_absent_test_mode_plans_without_confirmation(monkeypatch):
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_role.list": Mock(return_value=envelope([resource()])), "ceph_role.delete": delete},
+        {"ceph_role.get": Mock(return_value=envelope(resource())), "ceph_role.delete": delete},
     )
     result = state.absent("backup-manager")
     assert result["result"] is None
@@ -197,11 +198,11 @@ def test_absent_test_mode_plans_without_confirmation(monkeypatch):
 
 def test_absent_requires_confirmation_then_deletes_and_verifies(monkeypatch):
     delete = Mock(return_value=envelope(status=204))
-    list_ = Mock(side_effect=[envelope([resource()]), envelope([resource()]), envelope([])])
+    get = Mock(side_effect=[envelope(resource()), envelope(resource()), APIError(404)])
     monkeypatch.setattr(
         state,
         "__salt__",
-        {"ceph_role.list": list_, "ceph_role.delete": delete},
+        {"ceph_role.get": get, "ceph_role.delete": delete},
     )
     assert state.absent("backup-manager")["result"] is False
     delete.assert_not_called()
@@ -217,7 +218,7 @@ def test_failed_post_read_is_a_state_failure(monkeypatch):
         state,
         "__salt__",
         {
-            "ceph_role.list": Mock(return_value=envelope([before])),
+            "ceph_role.get": Mock(return_value=envelope(before)),
             "ceph_role.update": update,
         },
     )

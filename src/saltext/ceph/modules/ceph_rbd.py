@@ -29,6 +29,21 @@ def list_(pool_name=None, namespace=None, offset=0, limit=5, search="", sort="",
     return _call("list", pool_name, namespace, offset, limit, search, sort, profile=profile)
 
 
+def count(pool_name, profile="default"):
+    """Count image references. CLI Example: ``salt-call --local ceph_rbd.count rbd``"""
+    return _call("count", pool_name, profile=profile)
+
+
+def page(pool_name, offset=0, limit=5, search="", expected_total=None, profile="default"):
+    """Read a compact page. CLI Example: ``salt-call --local ceph_rbd.page rbd limit=10``"""
+    return _call("page", pool_name, offset, limit, search, expected_total, profile=profile)
+
+
+def get_many(image_specs, profile="default"):
+    """Read exact images. CLI Example: ``salt-call --local ceph_rbd.get_many '["rbd/vm"]'``"""
+    return _call("get_many", image_specs, profile=profile)
+
+
 def get(image_spec, omit_usage=False, profile="default"):
     """Return an image. CLI Example: ``salt-call --local ceph_rbd.get rbd/vm-1``"""
     return _call("get", image_spec, omit_usage, profile=profile)

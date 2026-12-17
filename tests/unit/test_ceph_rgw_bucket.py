@@ -174,7 +174,7 @@ def test_update_bucket_accepts_current_replication_and_lifecycle(client):
     )
     data = client.request.call_args.kwargs["data"]
     assert data["replication"] is False
-    assert data["lifecycle"] == '{"Rules":[]}'
+    assert data["lifecycle"] == "<LifecycleConfiguration></LifecycleConfiguration>"
 
 
 def test_update_bucket_reads_before_write_to_preserve_current_sensitive_features(client):
@@ -195,7 +195,9 @@ def test_update_bucket_reads_before_write_to_preserve_current_sensitive_features
     assert client.request.call_count == 2
     data = client.request.call_args_list[-1].kwargs["data"]
     assert data["encryption_state"] is True
-    assert data["lifecycle"] == '{"Rules":[{"ID":"archive"}]}'
+    assert data["lifecycle"] == (
+        "<LifecycleConfiguration><Rule><ID>archive</ID></Rule></LifecycleConfiguration>"
+    )
     assert data["uid"] == "alice"
 
 
@@ -603,3 +605,92 @@ def test_bucket_api_rejects_inline_or_invalid_kms_source(client, monkeypatch, tm
             {}, {}, {}, "kms", "vault", str(invalid_source), "rgw.a"
         )
     client.request.assert_not_called()
+
+
+def _locked_bucket(**changes):
+    return {
+        "id": "bucket.1",
+        "owner": "alice",
+        "lock_enabled": True,
+        "lock_mode": "GOVERNANCE",
+        "lock_retention_period_days": "90",
+        "lock_retention_period_years": 0,
+        "encryption": "Enabled",
+        "lifecycle": {
+            "LifecycleConfiguration": {
+                "Rule": [{"Filter": {"Prefix": "a&b/"}, "Expiration": {"Days": "30"}}]
+            }
+        },
+        **changes,
+    }
+
+
+@pytest.mark.parametrize("policy", [{"Statement": []}, '{\n  "Statement": []\n}'])
+def test_policy_is_text_and_preserves_filters_lock_and_encryption(client, policy):
+    client.config.expected_major = 21
+    client.request.side_effect = [APIResponse(200, _locked_bucket()), APIResponse(200, None)]
+    rgw_bucket.update_bucket(client, "data", "bucket.1", bucket_policy=policy)
+    data = client.request.call_args.kwargs["data"]
+    assert data["bucket_policy"] == '{"Statement":[]}'
+    assert data["lock_mode"] == "GOVERNANCE"
+    assert data["lock_retention_period_days"] == 90
+    assert "lock_retention_period_years" not in data
+    assert data["encryption_state"] is True
+    assert data["lifecycle"] == (
+        "<LifecycleConfiguration><Rule><Filter><Prefix>a&amp;b/</Prefix></Filter>"
+        "<Expiration><Days>30</Days></Expiration></Rule></LifecycleConfiguration>"
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": "replaced"},
+        {"lock_mode": None},
+        {"lock_retention_period_days": 0},
+        {"lock_retention_period_years": 1},
+        {"lifecycle": []},
+        {"lock_enabled": "false"},
+    ],
+)
+def test_policy_does_not_mutate_bucket_on_ambiguous_detail(client, change):
+    client.config.expected_major = 21
+    client.request.return_value = APIResponse(200, _locked_bucket(**change))
+    with pytest.raises(ProtocolError):
+        rgw_bucket.update_bucket(client, "data", "bucket.1", bucket_policy={"Statement": []})
+    assert client.request.call_count == 1
+    assert client.request.call_args.args[0] == "GET"
+
+
+@pytest.mark.parametrize("value", ["not-json", [], "[]", "{}", '"{}"', False])
+def test_bad_policy_is_rejected_before_any_bucket_operation(client, value):
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.create_bucket(client, "data", "alice", bucket_policy=value)
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.update_bucket(client, "data", "id", bucket_policy=value)
+    client.request.assert_not_called()
+
+
+def test_tags_become_escaped_tagging_xml(client):
+    rgw_bucket.create_bucket(client, "data", "alice", tags={"project": "ops & dev"})
+    assert client.request.call_args.kwargs["data"]["tags"] == (
+        "<Tagging><TagSet><Tag><Key>project</Key><Value>ops &amp; dev</Value></Tag>"
+        "</TagSet></Tagging>"
+    )
+
+
+@pytest.mark.parametrize("uid", ["", " alice", "a&b", "a%20b", "a+b", "a#b"])
+def test_ambiguous_uid_never_broadens_bucket_inventory(client, uid):
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.list_buckets(client, uid=uid)
+    client.request.assert_not_called()
+
+
+def test_lifecycle_repeated_filters_and_empty_prefix_survive(client):
+    rules = [{"Filter": {"Prefix": None}}, {"Filter": {"Tag": {"Key": "a", "Value": "b"}}}]
+    rgw_bucket.set_lifecycle(client, "data", {"Rules": rules})
+    assert client.request.call_args.kwargs["data"]["lifecycle"] == (
+        "<LifecycleConfiguration><Rule><Filter><Prefix></Prefix></Filter></Rule>"
+        "<Rule><Filter><Tag><Key>a</Key><Value>b</Value></Tag></Filter></Rule>"
+        "</LifecycleConfiguration>"
+    )
