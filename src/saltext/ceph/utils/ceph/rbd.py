@@ -110,6 +110,8 @@ def _mapping(values, label, *, key_pattern=None, string_values=False):
         ):
             raise ConfigurationError(f"{label} contains an invalid key.")
         if string_values:
+            if key.startswith("conf_"):
+                raise ConfigurationError("Use configuration for reserved conf_ metadata.")
             if value is not None and not isinstance(value, str):
                 raise ConfigurationError(f"{label} values must be strings or null.")
         elif value is not None and not isinstance(value, (str, bool, int, float)):
@@ -440,6 +442,25 @@ def update(
         raise ConfigurationError("image_mirror_mode requires mirror_mode.")
     if image_mirror_mode is not None and image_mirror_mode != mirror_mode:
         _confirmed(confirm, "Changing an RBD image mirroring mode")
+        # RbdService.set disables the old mode first. Only an explicit true
+        # causes it to enable the requested mode on the same image.
+        if enable_mirror is False:
+            raise ConfigurationError("Cannot disable mirroring and switch modes together.")
+        data["enable_mirror"] = True
+    if mirror_mode is not None and "enable_mirror" not in data:
+        raise ConfigurationError("Specify enable_mirror=True or supply the previous mode.")
+    if (
+        name
+        and name != image_spec.split("/")[-1]
+        and (
+            configuration is not None
+            or enable_mirror is not None
+            or mirror_mode is not None
+            or primary is not None
+            or resync
+        )
+    ):
+        raise ConfigurationError("Rename separately. Dashboard reopens the old image name.")
     if mirror_mode is not None:
         data["mirror_mode"] = mirror_mode
     if image_mirror_mode is not None:
@@ -456,6 +477,8 @@ def update(
             )
         if schedule_interval is None and not remove_scheduling:
             raise ConfigurationError("schedule_level requires a schedule change.")
+        if schedule_level in ("pool", "cluster"):
+            _confirmed(confirm, "Replacing lower-level RBD snapshot schedules")
         data["schedule_level"] = schedule_level
     if not data:
         raise ConfigurationError("At least one image update value must be provided.")

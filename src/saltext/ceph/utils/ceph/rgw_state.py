@@ -46,12 +46,19 @@ def find_unique(values, wanted, keys, label):
     return matches[0] if matches else None
 
 
+def _unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ConfigurationError("RGW JSON contains a duplicate field.")
+    return result
+
+
 def json_value(value, label, *, mapping_only=False, non_empty=False):
     """Normalize a JSON string or native JSON value for semantic comparison."""
     if isinstance(value, str):
         try:
-            value = json.loads(value)
-        except (TypeError, ValueError):
+            value = json.loads(value, object_pairs_hook=_unique_fields)
+        except (TypeError, ValueError, RecursionError):
             raise ConfigurationError(f"{label} must contain valid JSON.") from None
     value = common.json_value(value, label)
     if mapping_only and not isinstance(value, dict):

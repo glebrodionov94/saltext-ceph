@@ -9,6 +9,7 @@ the policy can be covered exhaustively with fast unit tests.
 import json
 import re
 from collections.abc import Mapping
+from itertools import permutations
 from urllib.parse import quote
 
 STORAGE_KINDS = frozenset(
@@ -36,6 +37,20 @@ _POOL_EXPECTED_OPTIONS = {
     "pg_autoscale_mode": "off",
 }
 _MIB = 1024 * 1024
+# Salt sorts JSON fields, while the subsequent policy PUT can replay S3 order.
+# Accept only these two exact XML rules, independent of child element order.
+_LIFECYCLE_XML = frozenset(
+    "<LifecycleConfiguration><Rule>" + "".join(fields) + "</Rule></LifecycleConfiguration>"
+    for days in (30, 60)
+    for fields in permutations(
+        (
+            "<ID>saltext-ci-expire</ID>",
+            "<Status>Enabled</Status>",
+            "<Prefix>saltext-ci/</Prefix>",
+            f"<Expiration><Days>{days}</Days></Expiration>",
+        )
+    )
+)
 
 
 class StoragePolicyError(ValueError):
@@ -482,6 +497,8 @@ class StorageWritePolicy:
                 return False
             self._require("bucket", data["bucket_name"])
             self._require("rgw-user", data["owner"])
+            if isinstance(data["lifecycle"], str) and data["lifecycle"] in _LIFECYCLE_XML:
+                return self._rgw_daemon(data["daemon_name"])
             try:
                 lifecycle = json.loads(data["lifecycle"])
             except (TypeError, ValueError):
@@ -541,6 +558,7 @@ class StorageWritePolicy:
                 )
                 return (
                     params is None
+                    and _exact(policy, ("Version", "Statement"))
                     and policy.get("Version") == "2012-10-17"
                     and isinstance(statements, list)
                     and len(statements) == 1
@@ -561,6 +579,7 @@ class StorageWritePolicy:
                     and statement.get("Condition") == {"Bool": {"aws:SecureTransport": "false"}}
                     and data["encryption_state"] is False
                     and isinstance(data["lifecycle"], str)
+                    and (data["lifecycle"] == "{}" or data["lifecycle"] in _LIFECYCLE_XML)
                     and self._rgw_daemon(data["daemon_name"])
                 )
             if params is not None or not _exact(

@@ -493,3 +493,32 @@ def test_ambiguous_search_results_fail_closed(client):
     client.request.return_value = APIResponse(200, rows, headers)
     with pytest.raises(ProtocolError):
         rbd.page(client, "rbd", search="vm")
+
+
+def test_mirror_switch_sends_both_halves_of_the_operation(client):
+    kwargs = {"image_mirror_mode": "journal", "mirror_mode": "snapshot"}
+    with pytest.raises(ConfigurationError, match="confirm=True"):
+        rbd.update(client, "rbd/vm", **kwargs)
+    with pytest.raises(ConfigurationError):
+        rbd.update(client, "rbd/vm", enable_mirror=False, confirm=True, **kwargs)
+    client.request.assert_not_called()
+    rbd.update(client, "rbd/vm", confirm=True, **kwargs)
+    assert client.request.call_args.kwargs["data"] == {**kwargs, "enable_mirror": True}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"metadata": {"conf_rbd_qos_bps_limit": "1"}},
+        {"name": "new", "configuration": {"rbd_qos_bps_limit": "1"}},
+        {"name": "new", "primary": True, "confirm": True},
+        {"name": "new", "enable_mirror": True, "mirror_mode": "snapshot"},
+        {"mirror_mode": "snapshot"},
+        {"schedule_interval": "5m", "schedule_level": "pool"},
+        {"schedule_interval": "5m", "schedule_level": "cluster"},
+    ],
+)
+def test_rbd_rejects_ambiguous_or_unconfirmed_edits(client, kwargs):
+    with pytest.raises(ConfigurationError):
+        rbd.update(client, "rbd/tenant/vm", **kwargs)
+    client.request.assert_not_called()

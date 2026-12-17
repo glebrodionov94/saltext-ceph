@@ -82,7 +82,11 @@ S3 Tagging XML. Dashboard parses XML and can silently ignore JSON tags.
 Lifecycle mappings are encoded as XML with explicit repetition of `Rule`.
 This preserves a lifecycle `Filter` containing a prefix or tag, which the
 Dashboard JSON converter can otherwise treat as a notification filter.
-Use the dedicated lifecycle state for lifecycle-only changes.
+Use the dedicated lifecycle state for lifecycle-only changes. Set a stable
+`ID` when you need to address an individual rule. For anonymous rules the
+state ignores RGW-generated IDs during comparison while checking the rule
+content and number of occurrences. Empty rule lists are invalid. Use
+`lifecycle_absent` with confirmation to remove a policy.
 
 ## Encryption
 
@@ -109,3 +113,64 @@ Sources: [current controller](https://github.com/ceph/ceph/blob/main/src/pybind/
 [Reef controller](https://github.com/ceph/ceph/blob/reef/src/pybind/mgr/dashboard/controllers/rgw.py),
 [RGW administration](https://docs.ceph.com/en/latest/radosgw/admin/), and
 [bucket notifications](https://docs.ceph.com/en/latest/radosgw/notifications/).
+
+## Bucket notifications on Ceph 21
+
+The Dashboard GET returns a list of topics. One event can be a string and
+multiple events are a list. A default subscription includes object creation
+and removal. This declaration accepts the native fields and SDK aliases.
+
+```yaml
+logs-events:
+  ceph_rgw_bucket.notifications_present:
+    - name: finance/logs
+    - owner: 'finance$svc'
+    - notification:
+        TopicConfigurations:
+          - Id: archived
+            TopicArn: arn:aws:sns:zonegroup:finance:archive
+            Events:
+              - s3:ObjectCreated:Put
+              - s3:ObjectCreated:CompleteMultipartUpload
+            Filter:
+              S3Key:
+                FilterRules:
+                  - Name: suffix
+                    Value: .gz
+```
+
+The execution module generates S3 XML with repeated `TopicConfiguration`,
+`Event` and `FilterRule` elements. The state compares the complete set of
+topics. A nonempty RGW PUT merges entries. A request that would omit an
+existing ID or change its destination fails before the PUT. Remove obsolete
+IDs explicitly with `ceph_rgw_bucket.delete_notification` and `confirm=true`.
+
+RGW interprets a document without topic entries as a request to remove all
+notifications. Empty input to `notifications_present` is refused.
+`notifications_absent` checks every ID before the first deletion and requires
+`confirm=true`. The execution module accepts a complete S3 XML document,
+a mapping or a GET-style list. Clearing via an empty configuration requires
+`confirm_delete=true` and sends an empty S3 XML document.
+
+Use `tenant/bucket` for tenant resources. Lifecycle endpoints receive the
+tenant separately. Notification and encryption endpoints receive an S3
+name such as `tenant:bucket`. Conflicting tenant arguments stop the request.
+
+## Bucket encryption on Ceph 21
+
+Use `s3` for AES256 or `kms` with a nonblank `key_id` for aws:kms. The adapter translates
+the alias on bucket create and update. The KMS provider configuration endpoint
+still uses the original alias. The encryption state reads the encryption rule
+directly. A matching rule needs no full bucket read. Dashboard only enables
+encryption on a previously disabled bucket. Changing an active algorithm or
+key requires S3 PutBucketEncryption. The state never toggles encryption to
+work around this restriction.
+
+## Verified source paths
+
+- [Dashboard routing and owner resolution](https://github.com/ceph/ceph/blob/98030858aceae0de604e678f99d373a2456e4218/src/pybind/mgr/dashboard/controllers/rgw.py#L709-L878)
+- [Dashboard notification reads and writes](https://github.com/ceph/ceph/blob/98030858aceae0de604e678f99d373a2456e4218/src/pybind/mgr/dashboard/services/rgw_client.py#L1363-L1428)
+- [S3 topics and default events](https://github.com/ceph/ceph/blob/98030858aceae0de604e678f99d373a2456e4218/src/rgw/rgw_pubsub.cc#L91-L129)
+- [RGW merge and clear logic](https://github.com/ceph/ceph/blob/98030858aceae0de604e678f99d373a2456e4218/src/rgw/rgw_rest_pubsub.cc#L1335-L1448)
+- [Bucket encryption rule](https://github.com/ceph/ceph/blob/98030858aceae0de604e678f99d373a2456e4218/src/rgw/rgw_bucket_encryption.cc)
+- [Lifecycle rule serialization](https://github.com/ceph/ceph/blob/98030858aceae0de604e678f99d373a2456e4218/src/rgw/rgw_lc_s3.cc#L307-L345)

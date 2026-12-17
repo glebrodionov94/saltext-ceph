@@ -70,7 +70,7 @@ jobs:
       - name: Install project
         run: |
           python -m pip install --upgrade pip
-          python -m pip install '.[changelog]' pre-commit
+          python -m pip install '.[changelog]'
 
       - name: Get next version
         if: github.event_name != 'workflow_dispatch' || inputs.version == ''
@@ -92,11 +92,19 @@ jobs:
           NEXT_VERSION: ${{ (github.event_name == 'workflow_dispatch' && inputs.version != '') && inputs.version || steps.next-version.outputs.version }}
         run: towncrier build --yes --version "${NEXT_VERSION}"
 
-      - name: Run pre-commit once to remove trailing whitespace
+      - name: Check the release tree and record the expected output
+        id: release-tree
         run: |
-          python -m pre_commit run --files=CHANGELOG.md || true
+          sed -i 's/[[:blank:]]*$//' CHANGELOG.md
+          git add -u -- CHANGELOG.md changelog
+          git diff --cached --check
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
 
       - name: Create/update release PR
+        id: open-release
+        # The default token may push the branch but be denied the action's
+        # initial create request, even when a maintainer already opened the PR.
+        continue-on-error: ${{ steps.check-app.outputs.available == '0' }}
         uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1  # v8.1.1
         with:
           token: ${{ steps.check-app.outputs.available == '1' && steps.generate-token.outputs.token || github.token }}
@@ -113,6 +121,34 @@ jobs:
             If you want to rebuild this PR with a custom version or the current date, you can also trigger the corresponding workflow manually in `Actions` > `Prepare Release PR` > `Run workflow`.
 
             You can still follow the manual release procedure outlined in: https://salt-extensions.github.io/salt-extension-copier/topics/publishing.html
+
+      - name: Verify the existing release PR if the default token could not create it
+        if: steps.open-release.outcome == 'failure' && steps.check-app.outputs.available == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ steps.release-tree.outputs.tree }}
+          VERSION: ${{ (github.event_name == 'workflow_dispatch' && inputs.version != '') && inputs.version || steps.next-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          commit=$(gh api "$repo/commits/release/auto")
+          jq -e --arg tree "$TREE" --arg base "$GITHUB_SHA" --arg title "Release v$VERSION" '
+            .commit.tree.sha == $tree and .commit.message == $title and
+            .commit.verification.verified and [.parents[].sha] == [$base]
+          ' <<< "$commit" >/dev/null
+          head=$(jq -r '.sha' <<< "$commit")
+          prs=$(gh api --method GET "$repo/pulls" -f state=open -f base="$GITHUB_REF_NAME" \
+            -f head="$GITHUB_REPOSITORY_OWNER:release/auto")
+          if ! jq -e --arg head "$head" --arg base "$GITHUB_SHA" --arg title "Release v$VERSION" '
+            .[0] as $pr |
+            length == 1 and ($pr.head.repo.id == $pr.base.repo.id and $pr.head.sha == $head and
+             $pr.base.sha == $base and $pr.title == $title and
+             any($pr.labels[]; .name == "release"))
+          ' <<< "$prs" >/dev/null; then
+            echo "::error::Check the release PR, title and release label at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...release/auto"
+            exit 1
+          fi
+          echo "::warning::The action failed, but the verified release commit is already on the matching open release PR."
 
       - name: Upload Exit Status
         if: always()

@@ -88,6 +88,7 @@ _________
     ceph.rgw_iam_api
     ceph.rgw_multisite
     ceph.rgw_multisite_api
+    ceph.rgw_notification
     ceph.rgw_state
     ceph.rgw_topic
     ceph.rgw_topic_api

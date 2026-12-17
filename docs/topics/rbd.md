@@ -203,3 +203,18 @@ resources, so they remain execution-module calls. Snapshot schedules also stay
 in the execution module because the Dashboard image response exposes only one
 matching schedule and cannot prove an exact desired set when multiple intervals
 exist.
+
+## Edit ordering on Ceph 21
+
+[Dashboard's image edit implementation](https://github.com/ceph/ceph/blob/98030858aceae0de604e678f99d373a2456e4218/src/pybind/mgr/dashboard/services/rbd.py#L593-L694)
+disables the previous mirror mode before enabling its replacement. A confirmed
+switch sends the previous mode, requested mode and `enable_mirror=true`
+together. This operation is not atomic. After an interrupted edit, re-read
+the image and check replication before retrying. The state also checks the
+image ID after an edit when the initial response supplies it.
+
+Perform a rename separately from configuration, primary and mirroring changes.
+The controller can reopen the old image name during the same PUT.
+Use `configuration` for overrides. Keys starting with `conf_` are reserved
+and cannot be managed as ordinary metadata. Setting a pool or cluster
+snapshot schedule can remove lower-level schedules and requires `confirm=true`.

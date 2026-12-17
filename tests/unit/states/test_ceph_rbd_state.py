@@ -400,3 +400,43 @@ def test_malformed_image_response_fails_without_mutation(monkeypatch):
     assert result["result"] is False
     assert "did not match" in result["comment"]
     update.assert_not_called()
+
+
+@pytest.mark.parametrize("old,new", [("journal", "snapshot"), ("snapshot", "journal")])
+def test_mode_switch_reenables_mirroring_and_is_idempotent(monkeypatch, old, new):
+    before = envelope(image(mirror_mode=old, id="img1"))
+    after = envelope(image(mirror_mode=new, id="img1"))
+    update = Mock(return_value=envelope())
+    get = Mock(side_effect=[before, before, after, after])
+    monkeypatch.setattr(state, "__salt__", {"ceph_rbd.get": get, "ceph_rbd.update": update})
+    assert state.image_present("rbd/vm", 1024, mirror_mode=new)["result"] is False
+    update.assert_not_called()
+    result = state.image_present("rbd/vm", 1024, mirror_mode=new, confirm=True)
+    assert result["result"] is True
+    again = state.image_present("rbd/vm", 1024, mirror_mode=new)
+    assert again["result"] is True and not again["changes"]
+    update.assert_called_once_with(
+        "rbd/vm",
+        enable_mirror=True,
+        mirror_mode=new,
+        image_mirror_mode=old,
+        confirm=True,
+        profile="default",
+    )
+
+
+def test_recreated_image_cannot_verify_a_resize(monkeypatch):
+    before = envelope(image(id="old"))
+    after = envelope(image(id="new", size=2048))
+    salt = {
+        "ceph_rbd.get": Mock(side_effect=[before, after]),
+        "ceph_rbd.update": Mock(return_value=envelope()),
+    }
+    monkeypatch.setattr(state, "__salt__", salt)
+    result = state.image_present("rbd/vm", 2048, confirm=True)
+    assert result["result"] is False and "identity" in result["comment"]
+
+
+def test_reserved_metadata_fails_before_read():
+    result = state.image_present("rbd/vm", 1024, metadata={"conf_rbd_cache": "true"})
+    assert result["result"] is False and "configuration" in result["comment"]
