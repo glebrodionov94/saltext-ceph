@@ -89,6 +89,8 @@ def _json_text(value, label):
 def _bucket_algorithm(encryption_type, key_id):
     """Only bucket create/update pass this value directly to S3 SSEAlgorithm."""
     alias = _choice(encryption_type, "encryption_type", _ENCRYPTION_TYPES)
+    if alias == "kms" and not common.name(key_id, "key_id").strip():
+        raise ConfigurationError("Bucket SSE-KMS requires a nonblank key_id.")
     if key_id is not None and alias != "kms":
         raise ConfigurationError("A bucket key_id requires encryption_type=kms.")
     return _BUCKET_ALGORITHMS.get(alias)
@@ -185,6 +187,8 @@ def _lifecycle_text(value):
     if not isinstance(content, Mapping) or not content:
         raise ConfigurationError("Invalid lifecycle configuration.")
     append(root, content)
+    if len(root) == 0 or any(node.tag != "Rule" for node in root):
+        raise ConfigurationError("A lifecycle document requires at least one Rule.")
     return _json_text(
         ET.tostring(root, encoding="unicode", short_empty_elements=False), "lifecycle"
     )
@@ -377,8 +381,11 @@ def update_bucket(
     encryption_requested = encryption_state is not None
     if encryption_requested:
         encryption_state = common.boolean(encryption_state, "encryption_state")
+        if encryption_state and encryption_type is None:
+            raise ConfigurationError("Explicitly enabling encryption requires encryption_type.")
         if not encryption_state:
             common.confirm(confirm_encryption_disable)
+    encryption_type = _bucket_algorithm(encryption_type, key_id)
     bucket_id = common.name(bucket_id, "bucket_id")
     bucket_policy = _policy_text(bucket_policy)
     tags = _tags_text(tags)
@@ -431,7 +438,6 @@ def update_bucket(
         versioning_state, "versioning_state", frozenset(("Enabled", "Suspended"))
     )
     lock_mode = _choice(lock_mode, "lock_mode", _LOCK_MODES)
-    encryption_type = _bucket_algorithm(encryption_type, key_id)
     retention_days = _optional_non_negative(
         lock_retention_period_days, "lock_retention_period_days"
     )

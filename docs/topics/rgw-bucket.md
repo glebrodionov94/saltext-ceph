@@ -82,7 +82,11 @@ S3 Tagging XML. Dashboard parses XML and can silently ignore JSON tags.
 Lifecycle mappings are encoded as XML with explicit repetition of `Rule`.
 This preserves a lifecycle `Filter` containing a prefix or tag, which the
 Dashboard JSON converter can otherwise treat as a notification filter.
-Use the dedicated lifecycle state for lifecycle-only changes.
+Use the dedicated lifecycle state for lifecycle-only changes. Set a stable
+`ID` when you need to address an individual rule. For anonymous rules the
+state ignores RGW-generated IDs during comparison while checking the rule
+content and number of occurrences. Empty rule lists are invalid. Use
+`lifecycle_absent` with confirmation to remove a policy.
 
 ## Encryption
 
@@ -154,7 +158,7 @@ name such as `tenant:bucket`. Conflicting tenant arguments stop the request.
 
 ## Bucket encryption on Ceph 21
 
-Use `s3` for AES256 or `kms` with `key_id` for aws:kms. The adapter translates
+Use `s3` for AES256 or `kms` with a nonblank `key_id` for aws:kms. The adapter translates
 the alias on bucket create and update. The KMS provider configuration endpoint
 still uses the original alias. The encryption state reads the encryption rule
 directly. A matching rule needs no full bucket read. Dashboard only enables

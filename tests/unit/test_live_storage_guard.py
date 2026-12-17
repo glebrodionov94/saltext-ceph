@@ -5,6 +5,7 @@ from urllib.parse import quote
 
 import pytest
 
+from saltext.ceph.utils.ceph import rgw_bucket
 from tests.integration._storage_policy import StoragePolicyError
 from tests.integration._storage_policy import StorageWritePolicy
 from tests.integration._storage_policy import validate_resource
@@ -587,3 +588,25 @@ def test_allows_bounded_bucket_policy_write(policy):
 )
 def test_rejects_unsafe_storage_request_shapes(policy, method, path, version, params, data):
     assert policy.authorize(method, path, version, params, data) is False
+
+
+@pytest.mark.parametrize("days", [30, 60])
+def test_allow_only_the_leased_lifecycle_xml_emitted_by_the_adapter(policy, days):
+    rule = {
+        "ID": "saltext-ci-expire",
+        "Status": "Enabled",
+        "Prefix": "saltext-ci/",
+        "Expiration": {"Days": days},
+    }
+    for value in (json.dumps({"Rules": [rule]}, sort_keys=True), {"Rule": [rule]}):
+        xml = rgw_bucket._lifecycle_text(value)
+        data = {"bucket_name": BUCKET, "lifecycle": xml, "daemon_name": RGW_DAEMON, "owner": UID}
+        path = "/api/rgw/bucket/lifecycle"
+        assert policy.authorize("PUT", path, "1.0", None, data)
+        for bad in (
+            xml.replace("saltext-ci/", "production/"),
+            xml.replace(f"<Days>{days}", "<Days>1"),
+            xml.replace("</Rule>", "<Filter/></Rule>"),
+            xml + xml,
+        ):
+            assert not policy.authorize("PUT", path, "1.0", None, {**data, "lifecycle": bad})

@@ -449,12 +449,16 @@ def update(
         data["enable_mirror"] = True
     if mirror_mode is not None and "enable_mirror" not in data:
         raise ConfigurationError("Specify enable_mirror=True or supply the previous mode.")
-    if name and name != image_spec.split("/")[-1] and (
-        configuration is not None
-        or enable_mirror is not None
-        or mirror_mode is not None
-        or primary is not None
-        or resync
+    if (
+        name
+        and name != image_spec.split("/")[-1]
+        and (
+            configuration is not None
+            or enable_mirror is not None
+            or mirror_mode is not None
+            or primary is not None
+            or resync
+        )
     ):
         raise ConfigurationError("Rename separately. Dashboard reopens the old image name.")
     if mirror_mode is not None:

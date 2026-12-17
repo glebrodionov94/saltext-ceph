@@ -532,3 +532,23 @@ def test_lock_normalizes_string_retention_without_an_update(monkeypatch):
         "data", "alice", lock_enabled=True, lock_mode="GOVERNANCE", lock_retention_period_days=30
     )
     assert result["result"] is True and not result["changes"]
+
+
+def test_generated_rule_ids_do_not_cause_perpetual_drift(monkeypatch):
+    rule = {"Status": "Enabled", "Prefix": "logs/", "Expiration": {"Days": 10}}
+    named = {**rule, "ID": "keep"}
+    observed = {"Rule": [named, {**rule, "ID": "generated"}]}
+    read = Mock(return_value=envelope(observed))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_lifecycle": read})
+    result = state.lifecycle_present("data", {"Rules": [rule, named]})
+    assert result["result"] is True and not result["changes"]
+    monkeypatch.setattr(state, "__opts__", {"test": True})
+    renamed = {**named, "ID": "wanted"}
+    assert state.lifecycle_present("data", {"Rules": [rule, renamed]})["result"] is None
+    assert state.lifecycle_present("data", {"Rules": [rule]})["result"] is None
+
+
+def test_duplicate_lifecycle_ids_stop_before_writing():
+    rule = {"ID": "duplicate", "Status": "Enabled", "Prefix": "logs/"}
+    result = state.lifecycle_present("data", {"Rules": [rule, rule]})
+    assert result["result"] is False

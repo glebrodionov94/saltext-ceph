@@ -168,13 +168,15 @@ def test_update_bucket_accepts_current_replication_and_lifecycle(client):
         encryption_state=False,
         versioning_state="Enabled",
         replication=False,
-        lifecycle='{"Rules":[]}',
+        lifecycle='{"Rules":[{"ID":"archive"}]}',
         confirm_encryption_disable=True,
         confirm_replication_disable=True,
     )
     data = client.request.call_args.kwargs["data"]
     assert data["replication"] is False
-    assert data["lifecycle"] == "<LifecycleConfiguration></LifecycleConfiguration>"
+    assert data["lifecycle"] == (
+        "<LifecycleConfiguration><Rule><ID>archive</ID></Rule></LifecycleConfiguration>"
+    )
 
 
 def test_update_bucket_reads_before_write_to_preserve_current_sensitive_features(client):
@@ -249,6 +251,7 @@ def test_update_bucket_destructive_and_ambiguous_values_fail_before_write(client
             "id",
             uid="alice",
             encryption_state=True,
+            encryption_type="s3",
             lifecycle="{}",
         )
     client.request.assert_not_called()
@@ -260,7 +263,8 @@ def test_update_bucket_destructive_and_ambiguous_values_fail_before_write(client
             "id",
             uid="alice",
             encryption_state=True,
-            lifecycle='{"Rules":[]}',
+            encryption_type="s3",
+            lifecycle='{"Rules":[{"ID":"archive"}]}',
             lock_retention_period_days=30,
             lock_retention_period_years=1,
         )
@@ -275,7 +279,8 @@ def test_update_bucket_requires_confirmation_to_disable_replication(client):
             "id",
             uid="alice",
             encryption_state=True,
-            lifecycle='{"Rules":[]}',
+            encryption_type="s3",
+            lifecycle='{"Rules":[{"ID":"archive"}]}',
             replication=False,
         )
     client.request.assert_not_called()
@@ -456,7 +461,7 @@ def test_encryption_read_and_guarded_delete_use_collection_queries(client):
 
 
 def test_current_lifecycle_and_notification_routes(client):
-    rgw_bucket.set_lifecycle(client, "data", '{"Rules":[]}', owner="alice", tenant="t")
+    rgw_bucket.set_lifecycle(client, "data", {"Rules": [{"ID": "ok"}]}, owner="alice", tenant="t")
     assert client.request.call_args.args == ("PUT", "/api/rgw/bucket/lifecycle")
     assert client.request.call_args.kwargs["data"]["tenant"] == "t"
     client.reset_mock()
@@ -553,7 +558,7 @@ def test_update_bucket_requires_confirmation_to_disable_encryption(client):
             "data",
             "id",
             encryption_state=False,
-            lifecycle='{"Rules":[]}',
+            lifecycle='{"Rules":[{"ID":"archive"}]}',
         )
     client.request.assert_not_called()
 
@@ -571,7 +576,8 @@ def test_bucket_api_reads_mfa_pin_from_absolute_secret_file(client, monkeypatch,
         "id",
         uid="alice",
         encryption_state=True,
-        lifecycle='{"Rules":[]}',
+        encryption_type="s3",
+        lifecycle='{"Rules":[{"ID":"archive"}]}',
         mfa_token_pin_source=str(pin_source),
     )
 
@@ -796,4 +802,33 @@ def test_empty_notification_cannot_silently_clear_the_bucket(client, document):
 def test_invalid_notifications_never_turn_into_a_clear(client, document):
     with pytest.raises(ConfigurationError):
         rgw_bucket.set_notifications(client, "data", document, confirm_delete=True)
+    client.request.assert_not_called()
+
+
+@pytest.mark.parametrize("key_id", [None, "", "  "])
+def test_sse_kms_needs_a_key_before_create_or_update(client, key_id):
+    options = {"encryption_type": "kms", "encryption_state": True, "key_id": key_id}
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.create_bucket(client, "data", "alice", **options)
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.update_bucket(client, "data", "id", **options)
+    client.request.assert_not_called()
+
+
+def test_explicit_encryption_enablement_must_supply_an_algorithm(client):
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.update_bucket(client, "data", "id", encryption_state=True)
+    client.request.assert_not_called()
+
+
+def test_ambiguous_policy_keys_fail_before_the_bucket_is_linked(client):
+    policy = '{"Statement":[{"Effect":"Deny","Effect":"Allow"}]}'
+    with pytest.raises(ConfigurationError, match="duplicate"):
+        rgw_bucket.update_bucket(client, "data", "id", bucket_policy=policy)
+    client.request.assert_not_called()
+
+
+def test_empty_lifecycle_rules_are_not_a_valid_s3_write(client):
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.set_lifecycle(client, "data", {"Rules": []})
     client.request.assert_not_called()

@@ -28,9 +28,14 @@ def _filters(value):
     result = {}
     for kind, body in value.items():
         kind = "S3Key" if kind == "Key" else kind
-        if kind in result or not isinstance(body, Mapping) or set(body) not in (
-            {"FilterRule"},
-            {"FilterRules"},
+        if (
+            kind in result
+            or not isinstance(body, Mapping)
+            or set(body)
+            not in (
+                {"FilterRule"},
+                {"FilterRules"},
+            )
         ):
             raise ConfigurationError("Expected one FilterRule or FilterRules field.")
         rules = _items(_one(body, ("FilterRule", "FilterRules")))

@@ -386,12 +386,16 @@ def encryption_present(
         }
         if key_id is not None:
             desired["key_id"] = key_id
+        if encryption_type == "kms" and key_id is not None and not key_id.strip():
+            raise ConfigurationError("Bucket SSE-KMS requires a nonblank key_id.")
         if key_id is not None and encryption_type != "kms":
             raise ConfigurationError("A bucket key_id requires encryption_type=kms.")
         old_full = _encryption(name, daemon_name, owner, profile)
         old = reconcile.project(old_full, desired)
         if old == desired:
             return reconcile.no_change(ret, f"RGW bucket {name} encryption is current.")
+        if encryption_type == "kms" and not key_id:
+            raise ConfigurationError("Enabling bucket SSE-KMS requires key_id.")
         if old_full["status"] == "Enabled":
             raise ConfigurationError(
                 "Dashboard cannot rotate an enabled bucket algorithm or key in place. "
@@ -494,7 +498,15 @@ def _lifecycle_document(value):
     if isinstance(rules, Mapping):
         rules = [rules]
     rules = rgw_state.list_of_mappings(rules, "RGW lifecycle rules")
+    ids = set()
     for rule in rules:
+        identifier = rule.get("ID")
+        if identifier in ("", None):
+            rule.pop("ID", None)
+        elif not isinstance(identifier, str) or identifier in ids:
+            raise ProtocolError("Invalid or duplicate lifecycle rule ID.")
+        else:
+            ids.add(identifier)
         # RGW dumps an empty filter as <Prefix/>, which xmltodict reads as None.
         if "Filter" in rule and rule["Filter"] in (None, {}, {"Prefix": ""}, {"Prefix": None}):
             if "Prefix" in rule:
@@ -530,6 +542,20 @@ def _lifecycle_document(value):
         return item
 
     return {"Rules": normalize(rules)} if rules else {}
+
+
+def _lifecycle_matches(actual, desired):
+    # RGW generates IDs when omitted. Match named rules first, then compare
+    # the remaining rules by their complete content, preserving multiplicity.
+    expected = desired["Rules"]
+    named = {rule["ID"] for rule in expected if "ID" in rule}
+    observed = []
+    for rule in actual.get("Rules", []):
+        item = dict(rule)
+        if item.get("ID") not in named:
+            item.pop("ID", None)
+        observed.append(item)
+    return rgw_state.canonical(observed) == rgw_state.canonical(expected)
 
 
 def _lifecycle(name, daemon_name, owner, tenant, profile):
@@ -568,7 +594,7 @@ def lifecycle_present(
         owner = common.optional_text(owner, "owner")
         tenant = common.optional_text(tenant, "tenant")
         old = _lifecycle(name, daemon_name, owner, tenant, profile)
-        if rgw_state.canonical(old) == rgw_state.canonical(desired):
+        if _lifecycle_matches(old, desired):
             return reconcile.no_change(ret, f"RGW bucket {name} lifecycle is current.")
         if __opts__.get("test", False):
             return reconcile.planned(
@@ -584,7 +610,7 @@ def lifecycle_present(
         )
         _wait(response, profile, task_timeout, task_interval)
         after = _lifecycle(name, daemon_name, owner, tenant, profile)
-        if rgw_state.canonical(after) != rgw_state.canonical(desired):
+        if not _lifecycle_matches(after, desired):
             raise ProtocolError(f"RGW bucket {name} lifecycle did not converge.")
         return reconcile.changed(ret, old, after, f"RGW bucket {name} lifecycle was reconciled.")
     except _ERRORS as exc:
