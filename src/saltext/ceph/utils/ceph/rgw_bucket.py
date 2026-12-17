@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 
 from saltext.ceph.utils.ceph import rgw_common as common
+from saltext.ceph.utils.ceph import rgw_notification
 from saltext.ceph.utils.ceph import rgw_state
 from saltext.ceph.utils.ceph.errors import ConfigurationError
 from saltext.ceph.utils.ceph.errors import ProtocolError
@@ -14,6 +15,7 @@ LIST_API_VERSION = "1.1"
 RESOURCE_PATH = "/api/rgw/bucket"
 _LOCK_MODES = frozenset(("GOVERNANCE", "COMPLIANCE"))
 _ENCRYPTION_TYPES = frozenset(("kms", "s3"))
+_BUCKET_ALGORITHMS = {"s3": "AES256", "kms": "aws:kms"}
 _KMS_PROVIDERS = frozenset(("vault", "kmip"))
 _VAULT_FIELDS = frozenset(
     (
@@ -82,6 +84,33 @@ def _choice(value, label, choices, *, optional=True):
 
 def _json_text(value, label):
     return common.optional_text(value, label, max_length=1024 * 1024)
+
+
+def _bucket_algorithm(encryption_type, key_id):
+    """Only bucket create/update pass this value directly to S3 SSEAlgorithm."""
+    alias = _choice(encryption_type, "encryption_type", _ENCRYPTION_TYPES)
+    if key_id is not None and alias != "kms":
+        raise ConfigurationError("A bucket key_id requires encryption_type=kms.")
+    return _BUCKET_ALGORITHMS.get(alias)
+
+
+def _bucket_target(name, tenant=None):
+    """Split an Admin Ops or S3 name before Dashboard strips the tenant."""
+    name = common.name(name, "bucket_name")
+    tenant = common.optional_text(tenant, "tenant")
+    parts = re.split("[/:]", name)
+    if len(parts) == 2:
+        if tenant and tenant != parts[0]:
+            raise ConfigurationError("Conflicting RGW bucket tenants.")
+        tenant, name = parts
+    if len(parts) > 2 or not all(parts) or (tenant and re.search("[/:]", tenant)):
+        raise ConfigurationError("Expected bucket, tenant/bucket or tenant:bucket.")
+    return name, tenant
+
+
+def _s3_name(name):
+    name, tenant = _bucket_target(name)
+    return f"{tenant}:{name}" if tenant else name
 
 
 def _policy_text(value):
@@ -283,7 +312,7 @@ def create_bucket(
     lock_mode = _choice(lock_mode, "lock_mode", _LOCK_MODES)
     if lock_enabled and lock_mode is None:
         raise ConfigurationError("lock_mode is required when lock_enabled=True.")
-    encryption_type = _choice(encryption_type, "encryption_type", _ENCRYPTION_TYPES)
+    encryption_type = _bucket_algorithm(encryption_type, key_id)
     if encryption_state and encryption_type is None:
         raise ConfigurationError("encryption_type is required when encryption_state=True.")
     retention_days = _optional_non_negative(
@@ -402,7 +431,7 @@ def update_bucket(
         versioning_state, "versioning_state", frozenset(("Enabled", "Suspended"))
     )
     lock_mode = _choice(lock_mode, "lock_mode", _LOCK_MODES)
-    encryption_type = _choice(encryption_type, "encryption_type", _ENCRYPTION_TYPES)
+    encryption_type = _bucket_algorithm(encryption_type, key_id)
     retention_days = _optional_non_negative(
         lock_retention_period_days, "lock_retention_period_days"
     )
@@ -493,7 +522,7 @@ def get_encryption(client, bucket_name, daemon_name=None, owner=None):
         f"{RESOURCE_PATH}/getEncryption",
         api_version=API_VERSION,
         params=common.params(
-            bucket_name=common.name(bucket_name, "bucket_name"),
+            bucket_name=_s3_name(bucket_name),
             daemon_name=_daemon(daemon_name),
             owner=_owner(owner),
         ),
@@ -509,7 +538,7 @@ def delete_encryption(client, bucket_name, daemon_name=None, owner=None, confirm
         f"{RESOURCE_PATH}/deleteEncryption",
         api_version=API_VERSION,
         params=common.params(
-            bucket_name=common.name(bucket_name, "bucket_name"),
+            bucket_name=_s3_name(bucket_name),
             daemon_name=_daemon(daemon_name),
             owner=_owner(owner),
         ),
@@ -546,16 +575,17 @@ def set_lifecycle(
         raise ConfigurationError("lifecycle must be bounded text.")
     if lifecycle.strip() == "{}":
         common.confirm(confirm_delete)
+    bucket_name, tenant = _bucket_target(bucket_name, tenant)
     response = client.request(
         "PUT",
         f"{RESOURCE_PATH}/lifecycle",
         api_version=API_VERSION,
         data=common.params(
-            bucket_name=common.name(bucket_name, "bucket_name"),
+            bucket_name=bucket_name,
             lifecycle=lifecycle,
             daemon_name=_daemon(daemon_name),
             owner=_owner(owner),
-            tenant=common.optional_text(tenant, "tenant"),
+            tenant=tenant,
         ),
     )
     return common.safe_response(response, "RGW bucket lifecycle update")
@@ -563,15 +593,16 @@ def set_lifecycle(
 
 def get_lifecycle(client, bucket_name, daemon_name=None, owner=None, tenant=None):
     """Read the current-only bucket lifecycle policy."""
+    bucket_name, tenant = _bucket_target(bucket_name, tenant)
     response = client.request(
         "GET",
         f"{RESOURCE_PATH}/lifecycle",
         api_version=API_VERSION,
         params=common.params(
-            bucket_name=common.name(bucket_name, "bucket_name"),
+            bucket_name=bucket_name,
             daemon_name=_daemon(daemon_name),
             owner=_owner(owner),
-            tenant=common.optional_text(tenant, "tenant"),
+            tenant=tenant,
         ),
     )
     return common.safe_response(response, "RGW bucket lifecycle")
@@ -584,7 +615,7 @@ def get_notifications(client, bucket_name, daemon_name=None, owner=None):
         f"{RESOURCE_PATH}/notification",
         api_version=API_VERSION,
         params=common.params(
-            bucket_name=common.name(bucket_name, "bucket_name"),
+            bucket_name=_s3_name(bucket_name),
             daemon_name=_daemon(daemon_name),
             owner=_owner(owner),
         ),
@@ -600,18 +631,14 @@ def set_notifications(
     owner=None,
     confirm_delete=False,
 ):
-    """Create or replace current-only S3 bucket notification XML/JSON text."""
-    notification = _json_text(notification, "notification")
-    if notification is None:
-        raise ConfigurationError("notification must be bounded text.")
-    if notification.strip() == "{}":
-        common.confirm(confirm_delete)
+    """Upsert notification topics, or explicitly clear them with confirmation."""
+    notification = rgw_notification.xml(notification, confirm_delete)
     response = client.request(
         "PUT",
         f"{RESOURCE_PATH}/notification",
         api_version=API_VERSION,
         data=common.params(
-            bucket_name=common.name(bucket_name, "bucket_name"),
+            bucket_name=_s3_name(bucket_name),
             notification=notification,
             daemon_name=_daemon(daemon_name),
             owner=_owner(owner),
@@ -630,8 +657,8 @@ def delete_notification(
         f"{RESOURCE_PATH}/notification",
         api_version=API_VERSION,
         params=common.params(
-            bucket_name=common.name(bucket_name, "bucket_name"),
-            notification_id=common.name(notification_id, "notification_id"),
+            bucket_name=_s3_name(bucket_name),
+            notification_id=rgw_notification.deletion_id(notification_id),
             daemon_name=_daemon(daemon_name),
             owner=_owner(owner),
         ),

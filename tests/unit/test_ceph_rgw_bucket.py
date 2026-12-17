@@ -463,7 +463,9 @@ def test_current_lifecycle_and_notification_routes(client):
     rgw_bucket.get_lifecycle(client, "data", owner="alice", tenant="t")
     assert client.request.call_args.args == ("GET", "/api/rgw/bucket/lifecycle")
     client.reset_mock()
-    rgw_bucket.set_notifications(client, "data", '{"TopicConfigurations":[]}', owner="alice")
+    rgw_bucket.set_notifications(
+        client, "data", '{"TopicConfigurations":[{"Id":"logs","Topic":"arn:aws:sns::1:logs"}]}'
+    )
     assert client.request.call_args.args == ("PUT", "/api/rgw/bucket/notification")
     client.reset_mock()
     rgw_bucket.get_notifications(client, "data")
@@ -694,3 +696,104 @@ def test_lifecycle_repeated_filters_and_empty_prefix_survive(client):
         "<Rule><Filter><Tag><Key>a</Key><Value>b</Value></Tag></Filter></Rule>"
         "</LifecycleConfiguration>"
     )
+
+
+@pytest.mark.parametrize("alias,algorithm", [("kms", "aws:kms"), ("s3", "AES256")])
+def test_bucket_encryption_uses_s3_algorithms(client, alias, algorithm):
+    options = {"encryption_type": alias, "encryption_state": True}
+    if alias == "kms":
+        options["key_id"] = "archive"
+    rgw_bucket.create_bucket(client, "data", "alice", **options)
+    assert client.request.call_args.kwargs["data"]["encryption_type"] == algorithm
+    client.request.side_effect = [
+        APIResponse(200, {"owner": "alice", "encryption": "Disabled", "lifecycle": None}),
+        APIResponse(200, {}),
+    ]
+    rgw_bucket.update_bucket(client, "data", "bucket-id", **options)
+    assert client.request.call_args.kwargs["data"]["encryption_type"] == algorithm
+
+
+@pytest.mark.parametrize("bucket", ["dept:logs", "dept/logs"])
+def test_s3_requests_keep_the_tenant(client, bucket):
+    rgw_bucket.get_lifecycle(client, bucket)
+    assert client.request.call_args.kwargs["params"] == {"bucket_name": "logs", "tenant": "dept"}
+    rgw_bucket.set_lifecycle(client, bucket, {"Rules": [{"ID": "ok"}]})
+    assert client.request.call_args.kwargs["data"]["tenant"] == "dept"
+    rgw_bucket.get_notifications(client, bucket)
+    assert client.request.call_args.kwargs["params"]["bucket_name"] == "dept:logs"
+    rgw_bucket.delete_notification(client, bucket, "one", confirm=True)
+    assert client.request.call_args.kwargs["params"]["bucket_name"] == "dept:logs"
+    rgw_bucket.get_encryption(client, bucket)
+    assert client.request.call_args.kwargs["params"]["bucket_name"] == "dept:logs"
+    rgw_bucket.delete_encryption(client, bucket, confirm=True)
+    assert client.request.call_args.kwargs["params"]["bucket_name"] == "dept:logs"
+
+
+def test_reject_conflicting_tenant_before_lifecycle_deletion(client):
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.set_lifecycle(client, "dept/logs", "{}", tenant="other", confirm_delete=True)
+    client.request.assert_not_called()
+
+
+def test_notification_xml_matches_rgw_and_round_trips_filters(client):
+    rule = {"Name": "prefix", "Value": "a&b/"}
+    topic = {
+        "Id": "id-1",
+        "TopicArn": "arn:aws:sns::1:logs",
+        "Events": ["s3:ObjectCreated:Put", "s3:ObjectRemoved:*"],
+        "Filter": {"Key": {"FilterRules": [rule]}},
+    }
+    rgw_bucket.set_notifications(client, "dept/logs", {"TopicConfigurations": [topic]})
+    payload = client.request.call_args.kwargs["data"]
+    assert payload["bucket_name"] == "dept:logs"
+    assert payload["notification"] == (
+        "<NotificationConfiguration><TopicConfiguration>"
+        "<Id>id-1</Id><Topic>arn:aws:sns::1:logs</Topic>"
+        "<Event>s3:ObjectCreated:Put</Event><Event>s3:ObjectRemoved:*</Event>"
+        "<Filter><S3Key><FilterRule><Name>prefix</Name><Value>a&amp;b/</Value>"
+        "</FilterRule></S3Key></Filter></TopicConfiguration></NotificationConfiguration>"
+    )
+    rgw_bucket.set_notifications(client, "dept/logs", payload["notification"])
+    assert client.request.call_args.kwargs["data"] == payload
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        [],
+        " { } ",
+        {"TopicConfigurations": []},
+        {"TopicConfiguration": []},
+        "<NotificationConfiguration/>",
+        '<NotificationConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>',
+    ],
+)
+def test_empty_notification_cannot_silently_clear_the_bucket(client, document):
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.set_notifications(client, "data", document)
+    client.request.assert_not_called()
+    rgw_bucket.set_notifications(client, "data", document, confirm_delete=True)
+    assert client.request.call_args.kwargs["data"]["notification"] == (
+        "<NotificationConfiguration></NotificationConfiguration>"
+    )
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"TopicConfiguration": [{"Id": "no-topic"}]},
+        {"Unexpected": []},
+        {"TopicConfiguration": [], "TopicConfigurations": []},
+        [{"Id": "dup", "Topic": "a"}, {"Id": "dup", "Topic": "b"}],
+        [{"Id": "one", "Topic": "a", "Filter": {"Other": {}}}],
+        [{"Id": "one", "Topic": "a", "Event": [], "Events": ["x"]}],
+        "<NotificationConfiguration><Unknown/></NotificationConfiguration>",
+        "<!DOCTYPE x><NotificationConfiguration/>",
+        "<NotificationConfiguration>",
+        "not-json",
+    ],
+)
+def test_invalid_notifications_never_turn_into_a_clear(client, document):
+    with pytest.raises(ConfigurationError):
+        rgw_bucket.set_notifications(client, "data", document, confirm_delete=True)
+    client.request.assert_not_called()

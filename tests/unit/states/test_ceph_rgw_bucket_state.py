@@ -279,8 +279,8 @@ def test_lifecycle_absent_requires_confirmation(monkeypatch):
 
 
 def test_notifications_update_uses_canonical_json_and_verifies(monkeypatch):
-    before = {"TopicConfigurations": []}
-    after = {"TopicConfigurations": [{"Id": "events"}]}
+    before = []
+    after = [{"Id": "events", "Topic": "arn:aws:sns::1:events", "Event": "s3:ObjectCreated:*"}]
     get = Mock(side_effect=[envelope(before), envelope(after)])
     set_ = Mock(return_value=envelope(status=200))
     monkeypatch.setattr(
@@ -288,9 +288,9 @@ def test_notifications_update_uses_canonical_json_and_verifies(monkeypatch):
         "__salt__",
         {"ceph_rgw_bucket.get_notifications": get, "ceph_rgw_bucket.set_notifications": set_},
     )
-    result = state.notifications_present("data", after)
+    result = state.notifications_present("data", {"TopicConfigurations": after})
     assert result["result"] is True
-    assert set_.call_args.args[1] == '{"TopicConfigurations":[{"Id":"events"}]}'
+    assert set_.call_args.args[1] == [{**after[0], "Event": ["s3:ObjectCreated:*"]}]
 
 
 def test_notifications_absent_deletes_each_readable_id(monkeypatch):
@@ -421,3 +421,114 @@ def test_null_policy_means_no_such_policy(monkeypatch):
     result = state.policy_present("data", {"Statement": []})
     assert result["result"] is None
     assert result["changes"]["old"] == {}
+
+
+def test_encryption_single_rule_skips_full_bucket_read(monkeypatch):
+    sse = {"SSEAlgorithm": "aws:kms", "KMSMasterKeyID": "archive"}
+    value = {"Status": "Enabled", "Rule": {"ApplyServerSideEncryptionByDefault": sse}}
+    read = Mock(return_value=envelope(value))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_encryption": read})
+    result = state.encryption_present("data", "kms", key_id="archive")
+    assert result["result"] is True and not result["changes"]
+    read.assert_called_once()
+
+
+def test_encryption_never_disables_a_key_to_change_it(monkeypatch):
+    read = Mock(return_value=envelope({"Status": "Enabled", "SSEAlgorithm": "AES256"}))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_encryption": read})
+    result = state.encryption_present("data", "kms", key_id="archive")
+    assert result["result"] is False
+    assert "PutBucketEncryption" in result["comment"]
+
+
+def test_lifecycle_repeated_fields_and_empty_prefix_converge(monkeypatch):
+    desired = {
+        "Rules": [
+            {
+                "ID": "archive",
+                "Filter": {"Prefix": ""},
+                "Status": "Enabled",
+                "Transition": [{"Days": 10, "StorageClass": "COLD"}],
+                "Expiration": {"ExpiredObjectDeleteMarker": True},
+            }
+        ]
+    }
+    observed = {
+        "ID": "archive",
+        "Prefix": None,
+        "Status": "Enabled",
+        "Transition": {"Days": "10", "StorageClass": "COLD"},
+        "Expiration": {"ExpiredObjectDeleteMarker": "true"},
+    }
+    getter = Mock(return_value=envelope({"LifecycleConfiguration": {"Rule": [observed]}}))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_lifecycle": getter})
+    result = state.lifecycle_present("data", desired)
+    assert result["result"] is True and not result["changes"]
+
+
+@pytest.mark.parametrize("bad", [[], "not-json", {"Rules": 1}, {"Rule": [], "Rules": []}])
+def test_bad_lifecycle_read_blocks_the_write(monkeypatch, bad):
+    getter = Mock(return_value=envelope(bad))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_lifecycle": getter})
+    result = state.lifecycle_present("data", {"Rules": [{"ID": "archive"}]})
+    assert result["result"] is False
+
+
+def test_notification_read_shape_and_default_events_are_idempotent(monkeypatch):
+    topic = {"Id": "id", "Topic": "arn:aws:sns::1:events"}
+    rule = {"Name": "suffix", "Value": ".gz"}
+    observed = {
+        **topic,
+        "Event": ["s3:ObjectRemoved:*", "s3:ObjectCreated:*"],
+        "Filter": {"S3Key": {"FilterRule": [rule]}},
+    }
+    desired = {**topic, "Filter": {"S3Key": {"FilterRules": [rule]}}}
+    getter = Mock(return_value=envelope([observed]))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_notifications": getter})
+    result = state.notifications_present("data", {"TopicConfiguration": desired})
+    assert result["result"] is True and not result["changes"]
+
+
+@pytest.mark.parametrize(
+    "observed",
+    [
+        [{"Id": "other", "Topic": "arn:aws:sns::1:logs"}],
+        [{"Id": "id", "Topic": "arn:aws:sns::1:other"}],
+        [{"Id": "no-topic"}],
+        None,
+    ],
+)
+def test_notification_merge_conflicts_fail_before_put(monkeypatch, observed):
+    getter = Mock(return_value=envelope(observed))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_notifications": getter})
+    result = state.notifications_present("data", [{"Id": "id", "Topic": "arn:aws:sns::1:logs"}])
+    assert result["result"] is False
+
+
+def test_notification_absent_handles_native_lists(monkeypatch):
+    getter = Mock(side_effect=[envelope([{"Id": "first"}, {"Id": "second"}]), envelope([])])
+    delete = Mock(return_value=envelope(status=204))
+    salt = {
+        "ceph_rgw_bucket.get_notifications": getter,
+        "ceph_rgw_bucket.delete_notification": delete,
+    }
+    monkeypatch.setattr(state, "__salt__", salt)
+    result = state.notifications_absent("data", confirm=True)
+    assert result["result"] is True
+    assert [call.args[1] for call in delete.call_args_list] == ["first", "second"]
+
+
+@pytest.mark.parametrize("second", ["one", "", "two&notification=", "a%20b", "id+1"])
+def test_validate_all_notification_ids_before_first_delete(monkeypatch, second):
+    getter = Mock(return_value=envelope([{"Id": "one"}, {"Id": second}]))
+    monkeypatch.setattr(state, "__salt__", {"ceph_rgw_bucket.get_notifications": getter})
+    assert state.notifications_absent("data", confirm=True)["result"] is False
+
+
+def test_lock_normalizes_string_retention_without_an_update(monkeypatch):
+    details = bucket(lock_enabled=True, lock_mode="governance", lock_retention_period_days="30")
+    monkeypatch.setattr(state, "__salt__", bucket_reads(details=details))
+    result = state.present(
+        "data", "alice", lock_enabled=True, lock_mode="GOVERNANCE", lock_retention_period_days=30
+    )
+    assert result["result"] is True and not result["changes"]

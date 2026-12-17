@@ -7,6 +7,7 @@ from salt.exceptions import SaltInvocationError
 
 from saltext.ceph.utils.ceph import reconcile
 from saltext.ceph.utils.ceph import rgw_common as common
+from saltext.ceph.utils.ceph import rgw_notification
 from saltext.ceph.utils.ceph import rgw_state
 from saltext.ceph.utils.ceph.errors import CephError
 from saltext.ceph.utils.ceph.errors import ConfigurationError
@@ -105,7 +106,12 @@ def _lock_view(current, desired):
         if key in desired:
             if key not in current:
                 raise ProtocolError(f"RGW bucket read omitted {key}.")
-            result[key] = current[key]
+            value = current[key]
+            if key != "lock_mode" and value is not None:
+                value = common.non_negative(value, key)
+            if key == "lock_mode" and isinstance(value, str):
+                value = value.upper()
+            result[key] = value
     result["bid"] = desired["bid"] if result["bid"] == current.get("bucket") else result["bid"]
     return result
 
@@ -329,14 +335,22 @@ def _encryption(name, daemon_name, owner, profile):
         raise ProtocolError("RGW bucket encryption returned an unknown status.")
     result = {"status": status}
     if status == "Enabled":
+        # RGW emits one Rule. Other proxies may expose Rules or a flat projection.
+        content = rgw_state.mapping(
+            value.get("ServerSideEncryptionConfiguration", value), "RGW encryption"
+        )
+        if "Rule" in content and "Rules" in content:
+            raise ProtocolError("RGW encryption returned conflicting rules.")
+        rules = content.get("Rule", content.get("Rules", content))
+        if isinstance(rules, list):
+            if len(rules) != 1:
+                raise ProtocolError("RGW encryption requires one unambiguous rule.")
+            rules = rules[0]
+        rule = rgw_state.mapping(rules, "RGW encryption rule")
+        value = rgw_state.mapping(
+            rule.get("ApplyServerSideEncryptionByDefault", rule), "RGW encryption defaults"
+        )
         algorithm = value.get("SSEAlgorithm")
-        if not isinstance(algorithm, str):
-            rules = value.get("Rules")
-            if isinstance(rules, list) and rules and isinstance(rules[0], Mapping):
-                default = rules[0].get("ApplyServerSideEncryptionByDefault", {})
-                if isinstance(default, Mapping):
-                    algorithm = default.get("SSEAlgorithm")
-                    value = {**value, **default}
         if not isinstance(algorithm, str):
             raise ProtocolError("RGW bucket encryption omitted its algorithm.")
         result["algorithm"] = algorithm
@@ -372,13 +386,22 @@ def encryption_present(
         }
         if key_id is not None:
             desired["key_id"] = key_id
-        current_bucket = _bucket(name, daemon_name, profile)
-        if current_bucket is None:
-            raise ConfigurationError(f"RGW bucket {name} must exist before encryption is managed.")
+        if key_id is not None and encryption_type != "kms":
+            raise ConfigurationError("A bucket key_id requires encryption_type=kms.")
         old_full = _encryption(name, daemon_name, owner, profile)
         old = reconcile.project(old_full, desired)
         if old == desired:
             return reconcile.no_change(ret, f"RGW bucket {name} encryption is current.")
+        if old_full["status"] == "Enabled":
+            raise ConfigurationError(
+                "Dashboard cannot rotate an enabled bucket algorithm or key in place. "
+                "Use the S3 PutBucketEncryption operation."
+            )
+        current_bucket = _bucket(name, daemon_name, profile)
+        if current_bucket is None:
+            raise ConfigurationError(f"RGW bucket {name} must exist before encryption is managed.")
+        if current_bucket.get("encryption", "Disabled") != "Disabled":
+            raise ProtocolError("RGW encryption status changed during the read.")
         if __opts__.get("test", False):
             return reconcile.planned(
                 ret, old, desired, f"RGW bucket {name} encryption would be reconciled."
@@ -449,41 +472,64 @@ def _json_setting(function, name, daemon_name, owner, profile, *, tenant=None, l
         kwargs["tenant"] = tenant
     value = reconcile.data(__salt__[function](name, **kwargs), label)
     if value in (None, ""):
+        if function == "ceph_rgw_bucket.get_notifications":
+            raise ProtocolError("RGW notification read omitted the collection.")
         return {}
     return rgw_state.json_value(value, label)
 
 
 def _lifecycle_document(value):
     """Normalize Dashboard's XML-derived lifecycle read model to its write model."""
-    value = rgw_state.json_value(value or {}, "RGW bucket lifecycle")
+    value = rgw_state.json_value(value, "RGW bucket lifecycle", mapping_only=True)
     if "LifecycleConfiguration" in value:
+        if len(value) != 1:
+            raise ProtocolError("Ambiguous RGW lifecycle wrapper.")
         value = rgw_state.mapping(value["LifecycleConfiguration"], "lifecycle configuration")
     value = dict(value)
-    if "Rule" in value and "Rules" not in value:
-        rules = value.pop("Rule")
-        value["Rules"] = rules if isinstance(rules, list) else [rules]
+    if not value:
+        return {}
+    if set(value) not in ({"Rule"}, {"Rules"}):
+        raise ProtocolError("Expected one Rule or Rules field in RGW lifecycle.")
+    rules = value.get("Rules", value.get("Rule"))
+    if isinstance(rules, Mapping):
+        rules = [rules]
+    rules = rgw_state.list_of_mappings(rules, "RGW lifecycle rules")
+    for rule in rules:
+        # RGW dumps an empty filter as <Prefix/>, which xmltodict reads as None.
+        if "Filter" in rule and rule["Filter"] in (None, {}, {"Prefix": ""}, {"Prefix": None}):
+            if "Prefix" in rule:
+                raise ProtocolError("Conflicting lifecycle filter and prefix.")
+            del rule["Filter"]
+            rule["Prefix"] = ""
+        if "Prefix" in rule and rule["Prefix"] is None:
+            rule["Prefix"] = ""
     numeric_fields = {
         "Days",
         "NoncurrentDays",
         "NewerNoncurrentVersions",
         "DaysAfterInitiation",
+        "ObjectSizeGreaterThan",
+        "ObjectSizeLessThan",
     }
 
-    def normalize(item):
+    def normalize(item, key=None):
         if isinstance(item, Mapping):
-            return {
-                key: (
-                    int(member)
-                    if key in numeric_fields and str(member).isdigit()
-                    else normalize(member)
-                )
-                for key, member in item.items()
-            }
+            fields = {}
+            for field, member in item.items():
+                repeated = field in ("Transition", "NoncurrentVersionTransition", "Tag")
+                if repeated and isinstance(member, Mapping):
+                    member = [member]
+                fields[field] = normalize(member, field)
+            return fields
         if isinstance(item, list):
             return [normalize(member) for member in item]
+        if key in numeric_fields and isinstance(item, str):
+            return common.non_negative(item, key)
+        if key == "ExpiredObjectDeleteMarker":
+            return rgw_state.response_bool(item, key)
         return item
 
-    return normalize(value)
+    return {"Rules": normalize(rules)} if rules else {}
 
 
 def _lifecycle(name, daemon_name, owner, tenant, profile):
@@ -514,8 +560,10 @@ def lifecycle_present(
     ret = reconcile.state_result(name)
     try:
         name = common.name(name, "bucket")
-        desired = rgw_state.json_value(lifecycle, "lifecycle", mapping_only=True, non_empty=True)
-        payload = rgw_state.json_text(desired, "lifecycle", mapping_only=True, non_empty=True)
+        desired = _lifecycle_document(lifecycle)
+        if not desired:
+            raise ConfigurationError("Use lifecycle_absent for an empty lifecycle.")
+        payload = rgw_state.json_text(lifecycle, "lifecycle", mapping_only=True, non_empty=True)
         daemon_name = common.optional_text(daemon_name, "daemon_name")
         owner = common.optional_text(owner, "owner")
         tenant = common.optional_text(tenant, "tenant")
@@ -586,6 +634,16 @@ def lifecycle_absent(
         return reconcile.failed(ret, exc)
 
 
+def _notification_topics(name, daemon_name, owner, profile):
+    value = reconcile.data(
+        __salt__["ceph_rgw_bucket.get_notifications"](
+            name, daemon_name=daemon_name, owner=owner, profile=profile
+        ),
+        "RGW bucket notifications",
+    )
+    return rgw_notification.topics(value)
+
+
 def notifications_present(
     name,
     notification,
@@ -599,20 +657,20 @@ def notifications_present(
     ret = reconcile.state_result(name)
     try:
         name = common.name(name, "bucket")
-        desired = rgw_state.json_value(
-            notification, "notification", mapping_only=True, non_empty=True
-        )
-        payload = rgw_state.json_text(desired, "notification", mapping_only=True, non_empty=True)
+        desired = rgw_notification.topics(notification)
+        if not desired:
+            raise ConfigurationError("Use notifications_absent to delete RGW notifications.")
         daemon_name = common.optional_text(daemon_name, "daemon_name")
         owner = common.optional_text(owner, "owner")
-        old = _json_setting(
-            "ceph_rgw_bucket.get_notifications",
-            name,
-            daemon_name,
-            owner,
-            profile,
-            label="RGW bucket notifications",
-        )
+        old = _notification_topics(name, daemon_name, owner, profile)
+        # A nonempty RGW PUT merges by topic and ID. Never silently prune or
+        # create a second destination with the same notification ID.
+        targets = {entry["Id"]: entry["Topic"] for entry in desired}
+        if any(targets.get(item["Id"]) != item["Topic"] for item in old):
+            raise ConfigurationError(
+                "RGW PUT cannot remove or retarget existing notifications. "
+                "Delete obsolete IDs explicitly first."
+            )
         if rgw_state.canonical(old) == rgw_state.canonical(desired):
             return reconcile.no_change(ret, f"RGW bucket {name} notifications are current.")
         if __opts__.get("test", False):
@@ -621,20 +679,13 @@ def notifications_present(
             )
         response = __salt__["ceph_rgw_bucket.set_notifications"](
             name,
-            payload,
+            desired,
             daemon_name=daemon_name,
             owner=owner,
             profile=profile,
         )
         _wait(response, profile, task_timeout, task_interval)
-        after = _json_setting(
-            "ceph_rgw_bucket.get_notifications",
-            name,
-            daemon_name,
-            owner,
-            profile,
-            label="RGW bucket notifications",
-        )
+        after = _notification_topics(name, daemon_name, owner, profile)
         if rgw_state.canonical(after) != rgw_state.canonical(desired):
             raise ProtocolError(f"RGW bucket {name} notifications did not converge.")
         return reconcile.changed(
@@ -704,6 +755,11 @@ def notifications_absent(
 
 def _notification_ids(value):
     """Return every safely deletable ID from a full S3 notification document."""
+    if isinstance(value, list):
+        value = {"TopicConfigurations": value}
+    elif isinstance(value, Mapping) and set(value) == {"TopicConfiguration"}:
+        items = value["TopicConfiguration"]
+        value = {"TopicConfigurations": items if isinstance(items, list) else [items]}
     value = rgw_state.mapping(value, "RGW bucket notifications")
     collections = (
         "TopicConfigurations",
@@ -725,7 +781,7 @@ def _notification_ids(value):
             identifier = item.get("Id", item.get("id"))
             if not isinstance(identifier, str) or not identifier:
                 raise ProtocolError(f"RGW {key} entry omitted its deletion ID.")
-            result.append(identifier)
+            result.append(rgw_notification.deletion_id(identifier))
     if len(result) != len(set(result)):
         raise ProtocolError("RGW bucket notifications contain duplicate deletion IDs.")
     return sorted(result)

@@ -124,6 +124,8 @@ def _mapping(value, label, *, configuration=False):
                 raise ConfigurationError(f"{label} values must be finite JSON scalars or null.")
             normalized = None if item is None else str(item)
         else:
+            if key.startswith("conf_"):
+                raise ConfigurationError("Use configuration for reserved conf_ metadata.")
             if item is not None and not isinstance(item, str):
                 raise ConfigurationError(f"{label} values must be strings or null.")
             normalized = item
@@ -323,7 +325,7 @@ def _image_update(current, desired):
             update["enable_mirror"] = False
             destructive = True
         else:
-            update.update(mirror_mode=after, image_mirror_mode=before)
+            update.update(enable_mirror=True, mirror_mode=after, image_mirror_mode=before)
             destructive = True
     return update, destructive
 
@@ -415,7 +417,10 @@ def image_present(
             timeout=task_timeout,
             interval=task_interval,
         )
-        after = _image_projection(_image(name, profile, omit_usage), desired)
+        verified = _image(name, profile, omit_usage)
+        if item and item.get("id") and verified and verified.get("id") != item["id"]:
+            raise ProtocolError("RBD image identity changed during reconciliation.")
+        after = _image_projection(verified, desired)
         if after != desired:
             raise ProtocolError(f"RBD image {name} did not converge after mutation.")
         return reconcile.changed(ret, current, after, f"RBD image {name} was reconciled.")
