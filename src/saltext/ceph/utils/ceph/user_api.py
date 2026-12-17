@@ -14,6 +14,11 @@ def list_(opts, pillar, context, profile="default"):
     return users.list_(_client(opts, pillar, context, profile)).as_dict()
 
 
+def get_many(opts, pillar, context, entities, profile="default"):
+    """Read selected CephX users in one request."""
+    return users.get_many(_client(opts, pillar, context, profile), entities).as_dict()
+
+
 def get(opts, pillar, context, user_entity, profile="default"):
     """Return one CephX entity, or ``None`` when it is absent."""
     return users.get(_client(opts, pillar, context, profile), user_entity).as_dict()

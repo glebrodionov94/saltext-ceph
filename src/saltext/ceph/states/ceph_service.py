@@ -20,7 +20,6 @@ _MISSING = object()
 def __virtual__():
     required = {
         "ceph_service.list",
-        "ceph_service.get",
         "ceph_service.create",
         "ceph_service.update",
         "ceph_service.delete",
@@ -31,22 +30,24 @@ def __virtual__():
     return __virtualname__
 
 
-def _exists(name, profile):
-    items = reconcile.data(
-        __salt__["ceph_service.list"](service_name=name, limit=-1, profile=profile),
-        "Ceph service list",
-        expected=list,
-    )
-    return any(isinstance(item, Mapping) and item.get("service_name") == name for item in items)
-
-
 def _current(name, profile):
-    if not _exists(name, profile):
+    """Use the exact cephadm filter. Both v2 and detail serialize spec.to_json()."""
+    response = reconcile.envelope(
+        __salt__["ceph_service.list"](service_name=name, limit=2, profile=profile),
+        "Ceph service lookup",
+    )
+    items = response["data"]
+    if not isinstance(items, list) or len(items) > 1:
+        raise ProtocolError("Ceph service lookup returned ambiguous results.")
+    total = response["headers"].get("x-total-count")
+    if total is not None and str(total) != str(len(items)):
+        raise ProtocolError("Ceph service lookup returned an incomplete result.")
+    if not items:
         return None
-    value = reconcile.data(__salt__["ceph_service.get"](name, profile=profile), "Ceph service read")
-    if not isinstance(value, Mapping) or value.get("service_name") != name:
-        raise ProtocolError("Ceph service read returned an unexpected response shape.")
-    return dict(value)
+    item = items[0]
+    if not isinstance(item, Mapping) or item.get("service_name") != name:
+        raise ProtocolError("Ceph service lookup returned the wrong identity.")
+    return dict(item)
 
 
 def _project_service_spec(current, desired):

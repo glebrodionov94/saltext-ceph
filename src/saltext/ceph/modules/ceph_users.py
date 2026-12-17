@@ -28,6 +28,16 @@ def list_(profile="default"):
     return salt_adapter.invoke(user_api.list_, __opts__, __pillar__, __context__, profile)
 
 
+def get_many(entities, profile="default"):
+    """Read selected CephX users with masked keys.
+
+    CLI Example: ``salt-call --local ceph_users.get_many '["client.backup","client.vm"]'``
+    """
+    return salt_adapter.invoke(
+        user_api.get_many, __opts__, __pillar__, __context__, entities, profile
+    )
+
+
 def get(user_entity, profile="default"):
     """Return one CephX user, or ``None`` when absent.
 

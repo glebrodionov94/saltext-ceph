@@ -372,3 +372,112 @@ def test_umbrella_rejects_unsupported_namespace_filter(client):
     with pytest.raises(ConfigurationError, match="Ceph 21"):
         rbd.list_(client, pool_name="rbd", namespace="tenant")
     client.request.assert_not_called()
+
+
+def _group(*images):
+    return [{"pool_name": "rbd", "value": list(images)}]
+
+
+def _image(name, namespace=""):
+    return {"name": name, "pool_name": "rbd", "namespace": namespace, "metadata": {"a": "b"}}
+
+
+def test_count_uses_zero_slots_without_opening_images(client):
+    client.request.return_value = APIResponse(200, [], {"x-total-count": "100000"})
+    assert rbd.count(client, "rbd").data == 100000
+    client.request.assert_called_once_with(
+        "GET",
+        "/api/block/image",
+        api_version="2.0",
+        params={"pool_name": "rbd", "limit": 0, "offset": 0},
+    )
+
+
+@pytest.mark.parametrize("total", [None, "bad", "-2", "1.5", "2, 4"])
+def test_rbd_page_requires_a_total(client, total):
+    client.request.return_value = APIResponse(200, [], {"x-total-count": total})
+    with pytest.raises(ProtocolError):
+        rbd.page(client, "rbd")
+
+
+def test_rbd_page_skips_disappearing_references_without_ending_the_scan(client):
+    headers = {"x-total-count": "11"}
+    client.request.side_effect = [
+        APIResponse(200, _group(_image("a"), _image("b")), headers),
+        APIResponse(200, [], headers),
+        APIResponse(200, _group(_image("z")), headers),
+    ]
+    first = rbd.page(client, "rbd").data
+    assert (first["skipped_slots"], first["next_offset"]) == (3, 5)
+    assert "metadata" not in first["images"][0]
+    middle = rbd.page(client, "rbd", offset=first["next_offset"], expected_total=11).data
+    assert (middle["skipped_slots"], middle["next_offset"]) == (5, 10)
+    final = rbd.page(client, "rbd", offset=middle["next_offset"]).data
+    assert final["next_offset"] is None
+    assert final["skipped_slots"] == 0
+    assert final["images"][0]["name"] == "z"
+
+
+def test_rbd_page_counts_search_duplicates_before_grouping(client):
+    rows = _group(_image("vm", "vm"), _image("vm", "vm"), _image("vm", "other"))
+    client.request.return_value = APIResponse(200, rows, {"x-total-count": "4"})
+    page = rbd.page(client, "rbd", limit=3, search="vm").data
+    assert page["duplicate_slots"] == 1
+    assert page["next_offset"] == 3
+    assert [row["namespace"] for row in page["images"]] == ["vm", "other"]
+    with pytest.raises(ProtocolError):
+        rbd.page(client, "rbd")
+    with pytest.raises(ProtocolError):
+        rbd.page(client, "rbd", expected_total=5)
+
+
+@pytest.mark.parametrize("limit", [0, -1, 101, False])
+def test_page_forbids_unbounded_or_ambiguous_sizes(client, limit):
+    with pytest.raises(ConfigurationError):
+        rbd.page(client, "rbd", limit=limit)
+    client.request.assert_not_called()
+
+
+def test_rbd_page_rejects_wrong_pool_and_excess_rows(client):
+    client.request.return_value = APIResponse(200, _group(_image("a")), {"x-total-count": "0"})
+    with pytest.raises(ProtocolError):
+        rbd.page(client, "rbd")
+    with pytest.raises(ProtocolError):
+        rbd.page(client, "other")
+    with pytest.raises(ProtocolError):
+        rbd.count(client, "rbd")
+
+
+def test_exact_batch_avoids_pool_scan_and_omits_usage(client):
+    client.request.side_effect = [
+        APIResponse(200, _image("a", None)),
+        APIResponse(200, _image("b", "ns")),
+    ]
+    result = rbd.get_many(client, ["rbd/a", "rbd/ns/b"])
+    assert [row["name"] for row in result.data] == ["a", "b"]
+    assert [call.args[1] for call in client.request.call_args_list] == [
+        "/api/block/image/rbd%2Fa",
+        "/api/block/image/rbd%2Fns%2Fb",
+    ]
+    for call in client.request.call_args_list:
+        assert call.kwargs["params"] == {"omit_usage": True}
+
+
+def test_exact_batch_validates_all_names_and_checks_identity(client):
+    for specs in ([], ["rbd/a", "bad"], ["rbd/a"] * 2, ["rbd/a"] * 51):
+        with pytest.raises(ConfigurationError):
+            rbd.get_many(client, specs)
+    client.request.assert_not_called()
+    client.request.return_value = APIResponse(200, _image("a"))
+    with pytest.raises(ProtocolError):
+        rbd.get_many(client, ["rbd/other/a"])
+
+
+@pytest.mark.parametrize("major,skip", [(21, True), (None, False), (18, False)])
+def test_state_auto_usage_only_on_pinned_umbrella(client, major, skip):
+    client.config.expected_major = major
+    client.request.return_value = APIResponse(200, _image("a"))
+    rbd.get(client, "rbd/a", omit_usage=None)
+    assert ("params" in client.request.call_args.kwargs) is skip
+    rbd.get(client, "rbd/a", omit_usage=False)
+    assert "params" not in client.request.call_args.kwargs

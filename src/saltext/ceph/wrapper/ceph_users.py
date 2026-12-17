@@ -20,6 +20,11 @@ def list_(profile="default"):
     return _invoke(user_api.list_, profile)
 
 
+def get_many(entities, profile="default"):
+    """Read selected CephX users in one request."""
+    return _invoke(user_api.get_many, entities, profile)
+
+
 def get(user_entity, profile="default"):
     """Return one CephX user, or ``None`` when absent."""
     return _invoke(user_api.get, user_entity, profile)

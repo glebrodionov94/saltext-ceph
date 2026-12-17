@@ -57,35 +57,47 @@ def validate_capabilities(capabilities):
     return normalized
 
 
-def list_(client):
-    """List CephX users; Dashboard masks their keys in this response."""
+def _read_entities(client, selected=None):
+    """Filter while masking, without copying unrelated rows for targeted reads."""
     response = client.request("GET", RESOURCE_PATH, api_version=API_VERSION)
     if not isinstance(response.data, list):
         raise ProtocolError("Ceph user list returned an unexpected response shape.")
     data = []
     for item in response.data:
-        if not isinstance(item, Mapping):
+        if not isinstance(item, Mapping) or not isinstance(item.get("entity"), str):
             raise ProtocolError("Ceph user list contains an invalid item.")
+        if selected is not None and item["entity"] not in selected:
+            continue
         normalized = dict(item)
-        if "key" in normalized:
-            normalized["key"] = "***********"
+        for field in ("key", "pending_key"):
+            if field in normalized:
+                normalized[field] = "***********"
         data.append(normalized)
     return APIResponse(response.status, data, response.headers)
 
 
+def list_(client):
+    """List CephX users with their key material masked."""
+    return _read_entities(client)
+
+
+def get_many(client, entities):
+    """Select CephX entities with one auth ls. Missing names map to None."""
+    entities = validate_entities(entities)
+    selected = dict.fromkeys(entities)
+    response = _read_entities(client, selected)
+    for item in response.data:
+        name = item["entity"]
+        if selected[name] is not None:
+            raise ProtocolError("Ceph user lookup returned duplicate entities.")
+        selected[name] = item
+    return APIResponse(response.status, selected, response.headers)
+
+
 def get(client, user_entity):
     """Find one CephX user through the controller's collection endpoint."""
-    user_entity = validate_entity(user_entity)
-    response = list_(client)
-    user = next(
-        (
-            item
-            for item in response.data
-            if isinstance(item, Mapping) and item.get("entity") == user_entity
-        ),
-        None,
-    )
-    return APIResponse(response.status, user, response.headers)
+    response = get_many(client, [user_entity])
+    return APIResponse(response.status, response.data[user_entity], response.headers)
 
 
 def create(client, user_entity, capabilities):

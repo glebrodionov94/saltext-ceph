@@ -394,3 +394,30 @@ def test_lookup_failure_cannot_create_a_listed_bucket(monkeypatch, status):
     assert state.present("data", "alice")["result"] is False
     salt["ceph_rgw_bucket.create_bucket"].assert_not_called()
     assert salt["ceph_rgw_bucket.list_buckets"].call_count == int(status == 404)
+
+
+@pytest.mark.parametrize("policy", ['{"Statement":[]}', {"Statement": []}])
+def test_policy_object_and_text_are_equivalent(monkeypatch, policy):
+    salt = bucket_reads(details=bucket(bucket_policy=policy))
+    monkeypatch.setattr(state, "__salt__", salt)
+    result = state.policy_present("data", {"Statement": []})
+    assert result["result"] is True
+    assert not result["changes"]
+
+
+@pytest.mark.parametrize("policy", [False, [], "[]", "malformed"])
+def test_unexpected_policy_type_does_not_mean_absence(monkeypatch, policy):
+    salt = bucket_reads(details=bucket(bucket_policy=policy))
+    monkeypatch.setattr(state, "__salt__", salt)
+    result = state.policy_present("data", {"Statement": []})
+    assert result["result"] is False
+    assert not result["changes"]
+
+
+def test_null_policy_means_no_such_policy(monkeypatch):
+    salt = bucket_reads(details=bucket(bucket_policy=None))
+    monkeypatch.setattr(state, "__salt__", salt)
+    monkeypatch.setattr(state, "__opts__", {"test": True})
+    result = state.policy_present("data", {"Statement": []})
+    assert result["result"] is None
+    assert result["changes"]["old"] == {}

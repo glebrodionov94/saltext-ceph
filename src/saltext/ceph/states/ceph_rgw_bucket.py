@@ -731,6 +731,15 @@ def _notification_ids(value):
     return sorted(result)
 
 
+def _policy(bucket):
+    if bucket is None or "bucket_policy" not in bucket:
+        raise ProtocolError("RGW bucket response omitted bucket_policy.")
+    policy = bucket["bucket_policy"]
+    if policy is None:
+        return {}
+    return rgw_state.json_value(policy, "bucket policy", mapping_only=True)
+
+
 def policy_present(
     name,
     policy,
@@ -753,7 +762,7 @@ def policy_present(
         current = _bucket(name, daemon_name, profile)
         if current is None:
             raise ConfigurationError(f"RGW bucket {name} must exist before its policy.")
-        old = rgw_state.json_value(current.get("bucket_policy") or {}, "bucket policy")
+        old = _policy(current)
         if rgw_state.canonical(old) == rgw_state.canonical(desired):
             return reconcile.no_change(ret, f"RGW bucket {name} policy is current.")
         if __opts__.get("test", False):
@@ -767,10 +776,9 @@ def policy_present(
         )
         _wait(response, profile, task_timeout, task_interval)
         after_resource = _bucket(name, daemon_name, profile)
-        after = rgw_state.json_value(
-            {} if after_resource is None else after_resource.get("bucket_policy") or {},
-            "bucket policy",
-        )
+        if after_resource is None or _bucket_id(after_resource) != _bucket_id(current):
+            raise ProtocolError("RGW bucket identity changed during the policy update.")
+        after = _policy(after_resource)
         if rgw_state.canonical(after) != rgw_state.canonical(desired):
             raise ProtocolError(f"RGW bucket {name} policy did not converge.")
         return reconcile.changed(ret, old, after, f"RGW bucket {name} policy was reconciled.")

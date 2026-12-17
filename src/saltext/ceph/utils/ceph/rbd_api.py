@@ -6,6 +6,9 @@ from saltext.ceph.utils.ceph.errors import ConfigurationError
 
 OPERATIONS = {
     "list": rbd.list_,
+    "count": rbd.count,
+    "page": rbd.page,
+    "get_many": rbd.get_many,
     "get": rbd.get,
     "create": rbd.create,
     "update": rbd.update,

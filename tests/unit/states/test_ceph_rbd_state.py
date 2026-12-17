@@ -68,7 +68,7 @@ def test_image_present_is_idempotent_for_exact_public_projection(monkeypatch):
     assert result["result"] is True
     assert not result["changes"]
     update.assert_not_called()
-    assert get.call_args.kwargs == {"omit_usage": False, "profile": "default"}
+    assert get.call_args.kwargs == {"omit_usage": None, "profile": "default"}
 
 
 def test_image_present_test_mode_plans_create_without_mutation(monkeypatch):

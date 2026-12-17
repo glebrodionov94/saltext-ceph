@@ -248,3 +248,9 @@ def test_resource_operations_validate_service_name_before_http(client, operation
     with pytest.raises(ConfigurationError):
         getattr(service, operation)(client, service_name)
     client.request.assert_not_called()
+
+
+def test_unsigned_sort_is_normalized_before_umbrella_strips_prefix(client):
+    client.request.return_value = APIResponse(200, [])
+    service.list_(client, sort="status.size")
+    assert client.request.call_args.kwargs["params"]["sort"] == "+status.size"

@@ -18,7 +18,7 @@ _ERRORS = (CephError, CommandExecutionError, SaltInvocationError)
 
 def __virtual__():
     required = {
-        "ceph_dashboard_user.list",
+        "ceph_dashboard_user.get",
         "ceph_dashboard_user.create",
         "ceph_dashboard_user.update",
         "ceph_dashboard_user.delete",
@@ -65,7 +65,7 @@ def _desired(
 
 def _view(item):
     if not isinstance(item, Mapping):
-        raise ProtocolError("Ceph Dashboard user list returned an unexpected response shape.")
+        raise ProtocolError("Ceph Dashboard user read returned an unexpected response shape.")
     required = {
         "username",
         "name",
@@ -76,7 +76,7 @@ def _view(item):
         "pwdUpdateRequired",
     }
     if not required.issubset(item):
-        raise ProtocolError("Ceph Dashboard user list returned an unexpected response shape.")
+        raise ProtocolError("Ceph Dashboard user read returned an unexpected response shape.")
     try:
         desired = _desired(
             item["username"],
@@ -89,26 +89,25 @@ def _view(item):
         )
     except ConfigurationError as exc:
         raise ProtocolError(
-            "Ceph Dashboard user list returned an unexpected response shape."
+            "Ceph Dashboard user read returned an unexpected response shape."
         ) from exc
     return desired
 
 
 def _current(username, profile):
-    items = reconcile.data(
-        __salt__["ceph_dashboard_user.list"](profile=profile),
-        "Ceph Dashboard user list",
-        expected=list,
-    )
-    item = next(
-        (
-            entry
-            for entry in items
-            if isinstance(entry, Mapping) and entry.get("username") == username
-        ),
-        None,
-    )
-    return None if item is None else _view(item)
+    try:
+        item = reconcile.data(
+            __salt__["ceph_dashboard_user.get"](username, profile=profile),
+            "Ceph Dashboard user read",
+            expected=Mapping,
+        )
+    except (CephError, CommandExecutionError) as exc:
+        if reconcile.is_not_found(exc):
+            return None
+        raise
+    if item.get("username") != username:
+        raise ProtocolError("Ceph Dashboard user returned a different identity.")
+    return _view(item)
 
 
 def _validate_password_source(source):
