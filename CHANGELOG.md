@@ -4,6 +4,19 @@ This project uses [Semantic Versioning](https://semver.org/) - MAJOR.MINOR.PATCH
 
 # Changelog
 
+## 1.1.0 (2026-12-17)
+
+
+### Fixed
+
+- Preserve bucket retention, tags and lifecycle filters across Dashboard updates. Validate policy types and guard against partial inventory and ambiguous service matches. Read Dashboard users, roles and cluster settings by name. [#14](https://github.com/glebrodionov94/saltext-ceph/issues/14)
+- Preserve tenant routing, S3 encryption algorithms and notification filters on Ceph 21. Guard empty notification writes and normalize lifecycle responses. Re-enable RBD mirroring during confirmed mode switches and verify image identity after edits. [#16](https://github.com/glebrodionov94/saltext-ceph/issues/16)
+
+
+### Added
+
+- Add bounded RBD pages, pool reference counts and exact batch reads for RBD, RGW and CephX. Skip image usage scans in states pinned to Ceph 21. [#14](https://github.com/glebrodionov94/saltext-ceph/issues/14)
+
 ## 1.0.0 (2026-12-17)
 
 ### Changed
