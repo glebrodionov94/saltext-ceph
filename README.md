@@ -1,45 +1,34 @@
-# Salt Extension for Ceph 21 (Umbrella)
+# Salt Extension for Ceph
 
-`saltext.ceph` connects Salt to the public Ceph Dashboard REST API.
-Use a minion, masterless Salt or salt-ssh to inspect resources and apply
-SLS states. Cephadm handles daemon placement. No Ceph CLI is required.
+`saltext.ceph` lets you inspect and manage a Ceph 21 (Umbrella) cluster from
+Salt through the Ceph Dashboard REST API. Use execution modules to query
+resources and Salt states to preview and apply changes. A single control
+minion can manage the cluster without installing the Ceph CLI.
 
-## Upgrade to 1.0.0
+## Security
 
-Replace the former plan, apply and running runner calls with Salt's
-`state.apply test=True`, `state.apply` and `saltutil.running` on your control
-minion. Configure the cluster FSID on the profile. Schedule only one state
-run per cluster at a time. Restart long-running Salt processes after upgrading.
+Report vulnerabilities in this extension privately through the
+[project security policy][security]. Remove credentials and cluster
+identifiers from reports. For vulnerabilities in Salt itself, follow
+[Salt's security guide][salt-security].
 
-## What is included
+## User Documentation
 
-- Typed execution modules and matching salt-ssh wrappers for the public Dashboard
-  controllers: cluster and cephadm, hosts, services, OSDs, pools, CRUSH, CephFS,
-  RBD, NFS, iSCSI, SMB, RGW, NVMe-oF, CephX and Dashboard administration,
-  observability, tasks, feature availability, the current Dashboard MOTD,
-  integrations, and multi-cluster management.
-- Declarative states for resources whose current value can be read and compared
-  reliably. States support Salt test mode, asynchronous Dashboard tasks, a
-  post-write read, and explicit confirmation for destructive changes.
-- An optional master runner for connectivity and task inspection.
-- Read-only health, task, and certificate beacons with bounded, redacted events.
-- A shared synchronous HTTP client with TLS verification, strict profiles,
-  request validation, safe errors, token refresh, and wrong-cluster protection.
+The [user documentation][docs] covers execution modules, states, salt-ssh
+wrappers, runners and beacons. The [support matrix][support] lists the
+operations available for each resource.
 
-The [support matrix][support] records the exact boundary between
-declarative resources, imperative operations, Reef-compatible endpoints, and
-current-only endpoints. The [controller inventory][controllers]
-maps the upstream source tree and explains every reviewed exclusion. Private
-`/ui-api` routes and CLI-only manager methods are deliberately excluded.
+[saltext.ceph][pypi] requires Python 3.10+ and Salt 3006+. With
+[Salt onedir][installation], install it on the control minion.
 
-## Deployment model
+```bash
+salt-pip install saltext.ceph
+```
 
-Install the extension only where Salt calls the Dashboard API: one dedicated
-control minion per cluster, a masterless `salt-call --local` node, or a salt-ssh
-controller. Ceph cluster hosts do not need Salt for API-based management.
-
-Configure a profile outside the state repository, for example in an encrypted
-pillar or protected Salt configuration:
+Set the [Dashboard profile][profiles] in `/etc/salt/minion.d/ceph.conf`.
+Replace the example URL, account, file paths and FSID with your own values.
+Use the Dashboard root URL without `/api` and grant only the
+[permissions][permissions] you need.
 
 ```yaml
 ceph:
@@ -53,110 +42,121 @@ ceph:
       expected_fsid: 11111111-1111-1111-1111-111111111111
 ```
 
-Keep credentials out of Git, command arguments, job caches, and event payloads.
-Mutating calls verify `expected_fsid` before the first write. See the
-[API client guide][api-client] for the complete profile contract and the
-[permissions guide][permissions] for a least-privilege Dashboard role.
+Restart the minion. On the same host, check the active manager version
+and preview a replicated pool. With `test=True`, Salt reports the changes
+it would make without modifying the pool.
 
-A resource can then be managed in ordinary SLS:
-
-```yaml
-archive-pool:
-  ceph_pool.present:
-    - name: archive
-    - pool_type: replicated
-    - pg_num: 32
-    - application_metadata:
-        - rbd
+```bash
+salt-call --local ceph_summary.compatibility
+salt-call --local state.single ceph_pool.present name=archive pg_num=32 pool_type=replicated test=True
 ```
 
-Save the example as `/srv/salt/ceph/cluster.sls`. Check the active manager
-version, preview changes and apply on the same minion.
+For large clusters, prefer `ceph_rbd.get_many` when you know the image
+names. The [scaling guide][scaling] explains when to use exact reads,
+pagination and statistics for RBD, RGW, hosts, OSDs and services.
 
-```console
-salt -L ceph-control ceph_summary.compatibility
-salt -L ceph-control state.apply ceph.cluster test=True
-salt -L ceph-control state.apply ceph.cluster
-```
+## Contributing
 
-Removing a declaration leaves the resource intact. Use the corresponding
-absent state and its required confirmation for intentional deletion.
+See the [contribution guidelines][contributing] for project conventions.
+The [Salt Extensions guide][salt-extensions-guide] covers
+[writing tests][writing-tests],
+[running tests][running-tests], [writing documentation][writing-docs] and
+[building the documentation][rendering-docs].
 
-## Large clusters
+### Quickstart
 
-Use bounded pages for inventory. An unqualified list can still request the
-entire collection. Keep facts, service instances and RGW statistics off
-unless required.
+Clone the upstream repository and choose one setup method below.
 
-```console
-salt-call --local ceph_host.list offset=0 limit=50 include_service_instances=false
-salt-call --local ceph_osd.list offset=0 limit=50
-salt-call --local ceph_service.list offset=0 limit=50
-salt-call --local ceph_rgw_bucket.list_buckets uid=alice stats=false
-salt-call --local ceph_rgw_user.get_user alice stats=false
-```
-
-See the [scaling guide][scaling] for state lookup costs and Dashboard limits.
-
-## Install and develop
-
-Install the package in the Python environment that runs Salt:
-
-```console
-salt-pip install saltext.ceph==1.0.0
-```
-
-For development, install a checkout with its test dependencies:
-
-```console
-git clone https://github.com/glebrodionov94/saltext-ceph.git
+```bash
+git clone --origin upstream https://github.com/glebrodionov94/saltext-ceph.git
 cd saltext-ceph
+```
+
+#### Automatic
+
+Start with a fresh checkout. The setup script uses Python 3.14 and can
+replace an existing virtual environment if its Python version differs.
+It installs the extension, development dependencies and pre-commit hooks.
+
+```bash
+make dev
+source .venv/bin/activate
+```
+
+Without Make, run `python3 tools/initialize.py` in place of `make dev`.
+If you use [direnv][direnv], review `.envrc.example`, copy it to `.envrc`
+and run `direnv allow` to set up and activate the environment automatically.
+
+#### Manual
+
+For a Python 3.11 environment with Salt 3006, use [uv][uv] or follow the
+[manual setup guide][first-steps].
+
+```bash
 uv venv --python 3.11
+source .venv/bin/activate
 uv pip install -e ".[tests,dev,docs,build]" "salt==3006.27"
+python -m pre_commit install
+```
+
+See the [development guide][development] for PowerShell activation and
+additional checks.
+
+### Pull request
+
+Create a feature branch with `git switch -c my-feature`. After making your
+changes, run the checks below. Unit tests need no Ceph cluster.
+[Live tests][live-tests] are opt-in.
+
+```bash
 python -m pytest tests/unit -q
+python -m pre_commit run --all-files
 ```
 
-The distribution is named `saltext.ceph` and registers a `salt.loader` entry
-point. Python 3.10+ and Salt 3006+ are supported package targets. CI exercises
-Salt 3006 and 3008; live Dashboard smoke tests are opt-in because they require a
-real cluster.
+Include a [news fragment][changelog] in `changelog/` for user-facing
+changes such as new features and bug fixes. Documentation-only changes
+do not need a fragment.
 
-See [installation][installation], [development][development], [live cluster
-testing][live-testing], and [release][releasing] for the complete workflows.
-Security reports belong in a private [GitHub Security Advisory][security], not a
-public issue.
+Commit your changes, add your fork as `origin` and push your branch.
+Replace `YOUR-USERNAME` with your GitHub username.
 
-## Project layout
-
-```text
-src/saltext/ceph/
-  modules/          Salt execution modules
-  states/           Declarative state modules
-  utils/ceph/       HTTP client and typed controller adapters
-  wrapper/          Controller-side salt-ssh functions
-  runners/          Master-side connectivity and task runner
-  beacons/          Read-only transition detectors
-tests/               Unit and opt-in live integration tests
-docs/                Sphinx guides and generated API reference
-changelog/           Towncrier news fragments
-tools/               Development and distribution checks
+```bash
+git remote add origin https://github.com/YOUR-USERNAME/saltext-ceph.git
+git push -u origin my-feature
 ```
 
-The scaffold was generated with
-[salt-extension-copier](https://salt-extensions.github.io/salt-extension-copier/),
-using [saltext-vault](https://github.com/salt-extensions/saltext-vault) as a
-structural reference. The project is licensed under Apache-2.0; see
-[LICENSE][license] and [NOTICE][notice].
+[Open a pull request][submitting-pr] against `main`. Include the Salt and
+Ceph versions you tested and describe how to reproduce the result.
 
-[api-client]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/api-client.md
-[controllers]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/controller-coverage.md
-[development]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/development.md
-[installation]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/installation.md
-[license]: https://github.com/glebrodionov94/saltext-ceph/blob/main/LICENSE
-[live-testing]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/live-testing.md
-[notice]: https://github.com/glebrodionov94/saltext-ceph/blob/main/NOTICE
-[permissions]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/permissions.md
-[releasing]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/releasing.md
-[scaling]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/scaling.md
+### Ways to contribute
+
+- Share a working SLS example with credentials and cluster identifiers removed.
+- Help reproduce [issues][issues] with sanitized Dashboard responses.
+- Review [pull requests][prs] for idempotence, test mode and behavior on
+  large clusters. [Conventional Comments][comments] can help clarify feedback.
+
 [security]: https://github.com/glebrodionov94/saltext-ceph/security/policy
-[support]: https://github.com/glebrodionov94/saltext-ceph/blob/main/docs/topics/support.md
+[salt-security]: https://github.com/saltstack/salt/blob/master/SECURITY.md
+[docs]: https://glebrodionov94.github.io/saltext-ceph/
+[support]: https://glebrodionov94.github.io/saltext-ceph/topics/support.html
+[pypi]: https://pypi.org/project/saltext.ceph/
+[installation]: https://glebrodionov94.github.io/saltext-ceph/topics/installation.html
+[profiles]: https://glebrodionov94.github.io/saltext-ceph/topics/api-client.html#connection-profiles
+[permissions]: https://glebrodionov94.github.io/saltext-ceph/topics/permissions.html
+[scaling]: https://glebrodionov94.github.io/saltext-ceph/topics/scaling.html
+[contributing]: https://github.com/glebrodionov94/saltext-ceph/blob/main/CONTRIBUTING.md
+[salt-extensions-guide]: https://salt-extensions.github.io/salt-extension-copier/
+[writing-tests]: https://salt-extensions.github.io/salt-extension-copier/topics/testing/writing.html
+[running-tests]: https://salt-extensions.github.io/salt-extension-copier/topics/testing/running.html
+[writing-docs]: https://salt-extensions.github.io/salt-extension-copier/topics/documenting/writing.html
+[rendering-docs]: https://salt-extensions.github.io/salt-extension-copier/topics/documenting/building.html
+[direnv]: https://direnv.net/
+[uv]: https://docs.astral.sh/uv/
+[first-steps]: https://salt-extensions.github.io/salt-extension-copier/topics/creation.html#initialize-the-python-virtual-environment
+[development]: https://glebrodionov94.github.io/saltext-ceph/topics/development.html
+[live-tests]: https://glebrodionov94.github.io/saltext-ceph/topics/live-testing.html
+[changelog]: https://salt-extensions.github.io/salt-extension-copier/topics/documenting/changelog.html#procedure
+[submitting-pr]: https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/creating-a-pull-request-from-a-fork
+[issues]: https://github.com/glebrodionov94/saltext-ceph/issues
+[prs]: https://github.com/glebrodionov94/saltext-ceph/pulls
+[comments]: https://conventionalcomments.org/
