@@ -156,7 +156,9 @@ def _lifecycle_text(value):
     if not isinstance(content, Mapping) or not content:
         raise ConfigurationError("Invalid lifecycle configuration.")
     append(root, content)
-    return _json_text(ET.tostring(root, encoding="unicode", short_empty_elements=False), "lifecycle")
+    return _json_text(
+        ET.tostring(root, encoding="unicode", short_empty_elements=False), "lifecycle"
+    )
 
 
 def _preserve_lock(current, mode, days, years):

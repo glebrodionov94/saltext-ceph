@@ -281,16 +281,18 @@ def page(client, pool_name, offset=0, limit=5, search="", expected_total=None):
     if len(rows) > slots:
         raise ProtocolError("Ceph RBD page exceeds its reference window.")
     images = []
-    seen = set()
+    seen = {}
     for row in rows:
         item = _summary(row, pool_name)
+        if images and item["name"] < images[-1]["name"]:
+            raise ProtocolError("Ceph RBD returned an unordered page.")
         key = (item["namespace"], item["name"])
         if key in seen:
-            if not search:
-                raise ProtocolError("Ceph RBD returned duplicate image identities.")
+            if not search or seen[key] != item:
+                raise ProtocolError("Ceph RBD returned duplicate or conflicting image identities.")
             # ListPaginator appends once per matching field, prior to slicing.
             continue
-        seen.add(key)
+        seen[key] = item
         images.append(item)
     data = {
         "images": images,

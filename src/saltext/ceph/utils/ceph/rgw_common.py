@@ -4,7 +4,6 @@ import json
 import re
 from collections.abc import Mapping
 from collections.abc import Sequence
-from copy import deepcopy
 from urllib.parse import quote
 
 from saltext.ceph.utils.ceph import secret_file
@@ -179,25 +178,20 @@ def _secret_key(key):
 
 
 def _redact(value):
+    """Mask credentials in the detached JSON tree produced by validation."""
     changed = False
-    if isinstance(value, Mapping):
-        result = {}
+    if isinstance(value, dict):
         for key, item in value.items():
-            if isinstance(key, str) and _secret_key(key):
-                result[key] = REDACTED
+            if _secret_key(key):
+                value[key] = REDACTED
                 changed = True
-            else:
-                result[key], item_changed = _redact(item)
-                changed = changed or item_changed
-        return result, changed
-    if isinstance(value, list):
-        result = []
+            elif isinstance(item, (dict, list)):
+                changed |= _redact(item)
+    elif isinstance(value, list):
         for item in value:
-            item, item_changed = _redact(item)
-            result.append(item)
-            changed = changed or item_changed
-        return result, changed
-    return deepcopy(value), False
+            if isinstance(item, (dict, list)):
+                changed |= _redact(item)
+    return changed
 
 
 def identifier_response(response, label):
@@ -227,12 +221,7 @@ def safe_response(response, label, *, shape="any", include_secrets=False):
         data = validation.json_value(data, label)
     except ConfigurationError:
         raise ProtocolError(f"{label} returned an unexpected response shape.") from None
-    changed = False
-    if not include_secrets:
-        data, changed = _redact(data)
-    else:
-        data = deepcopy(data)
-    if changed and isinstance(data, dict):
+    if not include_secrets and _redact(data) and isinstance(data, dict):
         data["redacted"] = True
     return APIResponse(response.status, data, response.headers)
 

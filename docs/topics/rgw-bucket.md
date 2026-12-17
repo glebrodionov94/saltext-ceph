@@ -42,6 +42,50 @@ Reef requires `uid` on update; current Ceph makes it optional. Current Ceph
 adds `replication` to create/update and `lifecycle` to update. Those fields are
 omitted unless supplied, preserving the Reef contract.
 
+## Policy and lifecycle payloads
+
+A bucket policy can be a Salt mapping or JSON object text. The adapter sends
+compact JSON **inside a string field**. The GET response usually contains a
+JSON object or `null` for `NoSuchBucketPolicy`. The state also accepts a JSON
+object encoded as text. It refuses to overwrite a malformed or missing field.
+
+```yaml
+logs-require-tls:
+  ceph_rgw_bucket.policy_present:
+    - name: logs
+    - policy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: RequireTLS
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - arn:aws:s3:::logs
+              - arn:aws:s3:::logs/*
+            Condition:
+              Bool:
+                'aws:SecureTransport': 'false'
+```
+
+This state replaces the entire policy. Preview the full document with
+`test=True`. A generic bucket PUT also links the owner and can reapply
+retention, encryption and lifecycle. On a profile pinned to 21, the adapter
+checks the physical bucket ID and requires the current lock status. It
+preserves the existing mode and positive retention period of a locked bucket
+when omitted. Ambiguous retention stops the update. These operations are
+separate calls inside Dashboard. Avoid concurrent editors and inspect the
+bucket if an operation fails.
+
+For `tags`, use a key/value mapping, a list of `Key` and `Value` objects, or
+S3 Tagging XML. Dashboard parses XML and can silently ignore JSON tags.
+Lifecycle mappings are encoded as XML with explicit repetition of `Rule`.
+This preserves a lifecycle `Filter` containing a prefix or tag, which the
+Dashboard JSON converter can otherwise treat as a notification filter.
+Use the dedicated lifecycle state for lifecycle-only changes.
+
+## Encryption
+
 The encryption configuration changed incompatibly. Current Ceph accepts a
 structured `config` mapping for `vault` or `kmip`. Reef accepts flattened
 fields. `set_encryption_config reef_legacy=true` selects the Reef payload;

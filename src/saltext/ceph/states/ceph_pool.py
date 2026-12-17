@@ -31,7 +31,7 @@ def __virtual__():
 
 def _exists(name, profile):
     items = reconcile.data(
-        __salt__["ceph_pool.list"](stats=False, profile=profile),
+        __salt__["ceph_pool.list"](attrs=["pool_name"], stats=False, profile=profile),
         "Ceph pool list",
         expected=list,
     )

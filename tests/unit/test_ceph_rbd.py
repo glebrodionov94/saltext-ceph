@@ -481,3 +481,15 @@ def test_state_auto_usage_only_on_pinned_umbrella(client, major, skip):
     assert ("params" in client.request.call_args.kwargs) is skip
     rbd.get(client, "rbd/a", omit_usage=False)
     assert "params" not in client.request.call_args.kwargs
+
+
+def test_ambiguous_search_results_fail_closed(client):
+    headers = {"x-total-count": "2"}
+    rows = _group(_image("vm2"), _image("vm1"))
+    client.request.return_value = APIResponse(200, rows, headers)
+    with pytest.raises(ProtocolError):
+        rbd.page(client, "rbd", search="vm")
+    rows = _group({**_image("vm"), "id": "old"}, {**_image("vm"), "id": "new"})
+    client.request.return_value = APIResponse(200, rows, headers)
+    with pytest.raises(ProtocolError):
+        rbd.page(client, "rbd", search="vm")

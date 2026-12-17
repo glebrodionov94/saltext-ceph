@@ -459,3 +459,14 @@ def test_selected_user_batch_rejects_wrong_identity(client):
     client.request.return_value = APIResponse(200, {"full_user_id": "tenant$bob"})
     with pytest.raises(ProtocolError):
         rgw_user.get_many(client, ["bob"])
+
+
+def test_redaction_visits_all_siblings_without_changing_original_response(client):
+    raw = {"uid": "a", "keys": [{"access_key": "one"}, {"secret_key": "two"}]}
+    client.request.return_value = APIResponse(200, raw)
+    safe = rgw_user.get_user(client, "a").data
+    assert safe["redacted"] is True
+    assert safe["keys"] == [{"access_key": "***********"}, {"secret_key": "***********"}]
+    original = rgw_user.get_user(client, "a", include_secrets=True).data
+    original["keys"].clear()
+    assert raw["keys"] == [{"access_key": "one"}, {"secret_key": "two"}]
